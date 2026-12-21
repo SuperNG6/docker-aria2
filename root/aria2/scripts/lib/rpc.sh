@@ -1,116 +1,96 @@
 #!/usr/bin/env bash
-# shellcheck shell=bash
-# shellcheck disable=SC1091,SC2034
-# RPC 相关操作库
-# 职责：
-#   - 构造 JSON-RPC 请求（含可选 SECRET 鉴权）。
-#   - 提供通用调用封装：获取任务状态、删除任务、修改全局配置。
-#   - 解析返回并导出常用字段供 handlers 使用。
-# 约定：PORT/SECRET 若存在，则用于拼装 RPC 地址与鉴权。
+# Aria2 RPC 接口库：通过 JSON-RPC 查询任务状态、下载目录、infoHash，以及删除重复任务
+# 所有函数依赖环境变量 PORT（RPC 端口）和 SECRET（RPC 密钥）
+# RPC 地址优先尝试 http，失败自动降级为 https（自签证书）
+# Lib 层契约：发生错误时返回非零，错误信息写 stderr；由调用方（INIT_EVENT）决定是否中止
 
-if [[ -n "${_ARIA2_LIB_RPC_SH_LOADED:-}" ]]; then
-	return 0
-fi
-_ARIA2_LIB_RPC_SH_LOADED=1
+# RPC 地址：源自 PORT 环境变量，整个事件生命周期内不变；source 时初始化一次，避免每函数重设
+RPC_ADDRESS="localhost:${PORT}/jsonrpc"
 
-# 引入依赖库
-# common.sh 已引入 logger.sh
-. /aria2/scripts/lib/common.sh
-
-RPC_ADDR() { echo "http://localhost:${PORT:-6800}/jsonrpc"; } # 生成 RPC 地址，默认 6800
-
-rpc_call() {
-	# 统一的 RPC 调用入口：先 HTTP，失败回退 HTTPS（-k）
-	# $1: json payload
-	local payload="$1"
-	curl "$(RPC_ADDR)" -fsSd "${payload}" -H 'Content-Type: application/json' || curl "$(RPC_ADDR | sed "s@http:@https:@")" -kfsSd "${payload}" -H 'Content-Type: application/json'
+# 发送一次 JSON-RPC 调用并输出原始响应；$2 为不含 token 的参数数组（JSON）
+# 用 jq 构造 payload：自动转义 SECRET 与参数中的 " \ 换行等特殊字符，杜绝 JSON 注入
+# 两次 curl 屏蔽 stderr：http 失败降级 https 是正常路径，curl 错误噪音不应进 docker logs；
+# 失败语义由调用方的返回码或空响应判定。超时防止 aria2c 卡死时 hook / cron 无限阻塞
+RPC_CALL() {
+    local method=$1 params=$2 payload
+    payload=$(jq -nc \
+        --arg secret "${SECRET}" \
+        --arg method "${method}" \
+        --argjson params "${params}" \
+        '{jsonrpc:"2.0",method:$method,id:"NG6",
+          params:((if $secret == "" then [] else ["token:" + $secret] end) + $params)}') || return 1
+    curl --connect-timeout 5 --max-time 15 "${RPC_ADDRESS}" -fsSd "${payload}" 2>/dev/null \
+        || curl --connect-timeout 5 --max-time 15 "https://${RPC_ADDRESS}" -kfsSd "${payload}" 2>/dev/null
 }
 
-rpc_payload_status() {
-	# 生成 tellStatus 请求体；若设置 SECRET 则携带 token
-	# $1: gid
-	local gid="$1"
-	local id="NG6"
-	if [[ -n "${SECRET:-}" ]]; then
-		echo '{"jsonrpc":"2.0","method":"aria2.tellStatus","id":"'"${id}"'","params":["token:'"${SECRET}"'","'"${gid}"'"]}'
-	else
-		echo '{"jsonrpc":"2.0","method":"aria2.tellStatus","id":"'"${id}"'","params":["'"${gid}"'"]}'
-	fi
+# 本事件任务的 GID 参数数组
+_gid_params() { jq -nc --arg gid "${TASK_GID}" '[$gid]'; }
+
+# 移除重复任务（aria2 中删除指定 GID 的任务）
+# 调用前需等待 3 秒，确保 aria2 已完成本次任务的内部状态更新
+# 返回 0=移除成功（RPC 响应含 .result）；返回 1=网络失败或 aria2 拒绝（.error 非空）
+# 调用方需检查返回值——失败时本地文件已删，但 aria2 任务仍存活，可能继续下载
+REMOVE_REPEAT_TASK() {
+    sleep 3
+    local result
+    result=$(RPC_CALL aria2.remove "$(_gid_params)") || return 1
+    # 响应里 .result 字段（值为被移除的 GID）存在才算真成功；.error 字段表示 aria2 拒绝
+    [ -n "$(echo "${result}" | jq -r '.result // empty' 2>/dev/null)" ]
 }
 
-rpc_payload_remove() {
-	# 生成 remove 请求体；若设置 SECRET 则携带 token
-	local gid="$1"
-	local id="NG6"
-	if [[ -n "${SECRET:-}" ]]; then
-		echo '{"jsonrpc":"2.0","method":"aria2.remove","id":"'"${id}"'","params":["token:'"${SECRET}"'","'"${gid}"'"]}'
-	else
-		echo '{"jsonrpc":"2.0","method":"aria2.remove","id":"'"${id}"'","params":["'"${gid}"'"]}'
-	fi
+# 发起 RPC 查询，结果存入 RPC_RESULT；空响应（curl 失败 / aria2 未起）即报错
+GET_RPC_RESULT() {
+    RPC_RESULT="$(RPC_CALL aria2.tellStatus "$(_gid_params)")"
+    if [ -z "${RPC_RESULT}" ]; then
+        echo -e "$(DATE_TIME) ${ERROR} Aria2 RPC interface error!" >&2
+        return 1
+    fi
 }
 
-rpc_payload_change_global() {
-	# 生成 changeGlobalOption 请求体；若设置 SECRET 则携带 token
-	# $1: key $2: value
-	local key="$1" val="$2" id="NG6"
-	if [[ -n "${SECRET:-}" ]]; then
-		echo '{"jsonrpc":"2.0","method":"aria2.changeGlobalOption","id":"'"${id}"'","params":["token:'"${SECRET}"'",{"'"${key}"'":"'"${val}"'"}]}'
-	else
-		echo '{"jsonrpc":"2.0","method":"aria2.changeGlobalOption","id":"'"${id}"'","params":[{"'"${key}"'":"'"${val}"'"}]}'
-	fi
+# 私有辅助：从 RPC_RESULT 中提取 .result.<field>；空或 "null" 时打印错误并返回 1
+# 调用方负责把成功值赋给目标变量：`MY_VAR=$(_jq_field <name>) || return 1`
+_jq_field() {
+    local field=$1 val
+    val=$(echo "${RPC_RESULT}" | jq -r ".result.${field}")
+    if [ -z "${val}" ] || [ "${val}" = "null" ]; then
+        echo "${RPC_RESULT}" | jq '.result' >&2
+        echo -e "$(DATE_TIME) ${ERROR} Failed to get ${field}!" >&2
+        return 1
+    fi
+    printf '%s' "${val}"
 }
 
-rpc_get_status() {
-	# 执行 tellStatus 并返回原始 JSON
-	# $1: gid -> stdout json
-	local payload
-	payload=$(rpc_payload_status "$1")
-	rpc_call "${payload}"
+# 解析任务下载目录（dir 字段）
+GET_DOWNLOAD_DIR() { DOWNLOAD_DIR=$(_jq_field dir); }
+
+# 解析任务状态（status 字段）；常见值：active / waiting / paused / error / complete / removed
+GET_TASK_STATUS() { TASK_STATUS=$(_jq_field status); }
+
+# 解析 BT 任务的 infoHash，并推算种子文件路径
+# 返回码语义（GET_RPC_INFO 用来区分致命错误与正常的非 BT 任务）：
+#   0 - BT 任务且 infoHash 有效，已设置 TORRENT_FILE
+#   1 - 非 BT 任务（HTTP/FTP），infoHash=null，TORRENT_FILE 未设置（正常路径）
+#   2 - 解析失败（RPC 响应不含 infoHash 字段），致命错误
+GET_INFO_HASH() {
+    INFO_HASH=$(echo "${RPC_RESULT}" | jq -r '.result.infoHash')
+    if [ -z "${INFO_HASH}" ]; then
+        echo "${RPC_RESULT}" | jq '.result' >&2
+        echo -e "$(DATE_TIME) ${ERROR} Failed to get infoHash!" >&2
+        return 2
+    fi
+    [ "${INFO_HASH}" = "null" ] && return 1
+    # aria2 把磁力元数据缓存为 <dir>/<infoHash>.torrent，放在任务下载目录
+    TORRENT_FILE="${DOWNLOAD_DIR}/${INFO_HASH}.torrent"
 }
 
-rpc_remove_task() {
-	# 执行 remove 删除任务
-	local payload
-	payload=$(rpc_payload_remove "$1")
-	rpc_call "${payload}"
-}
-
-rpc_change_global_option() {
-	# 修改 aria2 的全局配置（如 bt-tracker）
-	local key="$1" val="$2" payload
-	payload=$(rpc_payload_change_global "${key}" "${val}")
-	rpc_call "${payload}"
-}
-
-rpc_get_parsed_fields() {
-	# 获取并解析任务核心字段，失败时返回非 0
-	# $1: gid -> set global vars: RPC_RESULT, TASK_STATUS, DOWNLOAD_DIR, INFO_HASH, TORRENT_PATH, TORRENT_FILE
-	local gid="$1"
-	RPC_RESULT=$(rpc_get_status "${gid}")
-	if [[ -z "${RPC_RESULT}" ]]; then
-		log_e "Aria2 RPC 接口错误。"
-		return 1
-	fi
-	TASK_STATUS=$(echo "${RPC_RESULT}" | jq -r '.result.status')
-	DOWNLOAD_DIR=$(echo "${RPC_RESULT}" | jq -r '.result.dir')
-	INFO_HASH=$(echo "${RPC_RESULT}" | jq -r '.result.infoHash // empty')
-	if [[ -z "${TASK_STATUS}" ]] || [[ -z "${DOWNLOAD_DIR}" ]]; then
-		echo "${RPC_RESULT}" | jq '.result' 2>/dev/null || true
-		log_e "获取任务状态或下载目录失败。"
-		return 1
-	fi
-	if [[ -n "${INFO_HASH}" ]] && [[ "${INFO_HASH}" != "null" ]]; then
-		TORRENT_PATH="${DOWNLOAD_DIR}/${INFO_HASH}"
-		TORRENT_FILE="${DOWNLOAD_DIR}/${INFO_HASH}.torrent"
-	else
-		TORRENT_PATH=""
-		TORRENT_FILE=""
-	fi
-}
-
-# 仅用于重复任务移除：延迟 3s 后忽略错误尝试 remove
-rpc_remove_repeat_task() {
-	local gid="$1"
-	sleep 3
-	rpc_remove_task "${gid}" >/dev/null 2>&1 || true
+# 一次性获取所有 RPC 信息（结果、状态、下载目录、infoHash）
+# 由 lib/event.sh 的 INIT_EVENT 调用；任何致命错误返回 1，调用方决定是否中止
+# GET_INFO_HASH 返回 1（非 BT）属正常情况，不向上传播
+GET_RPC_INFO() {
+    GET_RPC_RESULT   || return 1
+    GET_TASK_STATUS  || return 1
+    GET_DOWNLOAD_DIR || return 1
+    GET_INFO_HASH
+    [ $? -eq 2 ] && return 1
+    return 0
 }

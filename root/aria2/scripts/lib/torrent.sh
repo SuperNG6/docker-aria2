@@ -1,54 +1,53 @@
 #!/usr/bin/env bash
-# shellcheck shell=bash
-# shellcheck disable=SC1091,SC2154
-# 种子文件处理
-# 职责：根据 setting.conf 的 handle-torrent 选项处理磁力保存的 .torrent 文件。
-# 支持策略：retain/delete/rename/backup/backup-rename。
+# 种子文件处理库：根据 TOR 配置决定任务完成/停止后如何处理 .torrent 文件
+# TORRENT_FILE 由 rpc.sh 的 GET_INFO_HASH 通过 infoHash 推算出路径
+# 仅 BT 任务且 bt-save-metadata=true（SMD=true 时启用）才会有 .torrent 文件
 
-if [[ -n "${_ARIA2_LIB_TORRENT_SH_LOADED:-}" ]]; then
-	return 0
-fi
-_ARIA2_LIB_TORRENT_SH_LOADED=1
-
-# 引入依赖库
-# common.sh 已引入 logger.sh
-. /aria2/scripts/lib/common.sh
-. /aria2/scripts/lib/path.sh
-
-handle_torrent() {
-	# 描述：按 TOR 指定的策略处理 .torrent 文件
-	# 依赖: TOR, TORRENT_FILE, TASK_NAME, BAK_TORRENT_DIR
-	[[ -n "${TOR:-}" ]] || return 0
-	[[ -n "${TORRENT_FILE:-}" ]] || return 0
-	case "${TOR}" in
-	retain)
-		# 保留种子文件，不做处理
-		log_i_tee "${TORRENT_LOG}" "种子已保留: $(basename "${TORRENT_FILE}") -> ${SAVE_PATH:-unknown}"
-		;;
-	delete)
-		log_i "已删除种子文件: ${TORRENT_FILE}"
-		rm -f "${TORRENT_FILE}"
-		log_i_tee "${TORRENT_LOG}" "种子已删除: $(basename "${TORRENT_FILE}") -> ${SAVE_PATH:-unknown}"
-		;;
-	rename)
-		log_i "已重命名种子文件: ${TORRENT_FILE} -> ${TASK_NAME}.torrent"
-		mv -f "${TORRENT_FILE}" "$(dirname "${TORRENT_FILE}")/${TASK_NAME}.torrent"
-		log_i_tee "${TORRENT_LOG}" "种子已重命名: ${TASK_NAME}.torrent -> ${SAVE_PATH:-unknown}"
-		;;
-	backup)
-		log_i "备份种子文件: ${TORRENT_FILE}"
-		mkdir -p "${BAK_TORRENT_DIR}" && mv -vf "${TORRENT_FILE}" "${BAK_TORRENT_DIR}"
-		log_i_tee "${TORRENT_LOG}" "种子已备份: $(basename "${TORRENT_FILE}") -> ${BAK_TORRENT_DIR}"
-		;;
-	backup-rename)
-		log_i "重命名并备份种子文件: ${BAK_TORRENT_DIR}/${TASK_NAME}.torrent"
-		mkdir -p "${BAK_TORRENT_DIR}" && mv -f "${TORRENT_FILE}" "${BAK_TORRENT_DIR}/${TASK_NAME}.torrent"
-		log_i_tee "${TORRENT_LOG}" "种子已重命名并备份: ${TASK_NAME}.torrent -> ${BAK_TORRENT_DIR}"
-		;;
-	*)
-		:
-		;;
-	esac
+# 根据 TOR 变量对种子文件执行对应操作
+# TOR 取值说明（在 config.sh 中定义）：
+#   retain        - 不做任何处理，种子文件留在原位
+#   delete        - 直接删除种子文件
+#   rename        - 重命名为 任务名.torrent，放回下载目录（方便再次使用）
+#   backup        - 原名移动到 /config/backup-torrent 目录
+#   backup-rename - 重命名为 任务名.torrent 并移动到 /config/backup-torrent 目录（默认值）
+# 未知值时打印警告并保留原文件，避免静默丢失数据
+# 颜色规约：种子文件路径用紫色（与 TASK_INFO 紫色字段一致），未知值用黄色
+HANDLE_TORRENT() {
+    local target action
+    case "${TOR}" in
+        retain)
+            return
+            ;;
+        delete)
+            if rm -f "${TORRENT_FILE}"; then
+                echo -e "$(DATE_TIME) ${INFO} 已删除种子文件: ${LIGHT_PURPLE_FONT_PREFIX}${TORRENT_FILE}${FONT_COLOR_SUFFIX}"
+            else
+                echo -e "$(DATE_TIME) ${ERROR} 删除种子文件失败: ${LIGHT_PURPLE_FONT_PREFIX}${TORRENT_FILE}${FONT_COLOR_SUFFIX}" >&2
+                return 1
+            fi
+            return
+            ;;
+        rename)        target="${DOWNLOAD_DIR}/${TASK_NAME}.torrent";    action=重命名种子文件 ;;
+        backup)        target="${BAK_TORRENT_DIR}/";                     action=备份种子文件 ;;
+        backup-rename) target="${BAK_TORRENT_DIR}/${TASK_NAME}.torrent"; action=重命名并备份种子文件 ;;
+        *)
+            echo -e "$(DATE_TIME) ${WARNING} 未知的 TOR 值: ${YELLOW_FONT_PREFIX}${TOR}${FONT_COLOR_SUFFIX}（保留原文件不处理）" >&2
+            return
+            ;;
+    esac
+    # 其余三种模式都是一次 mv，只是目标不同
+    if mv -f "${TORRENT_FILE}" "${target}"; then
+        echo -e "$(DATE_TIME) ${INFO} ${action}: ${LIGHT_PURPLE_FONT_PREFIX}${TORRENT_FILE}${FONT_COLOR_SUFFIX} -> ${LIGHT_PURPLE_FONT_PREFIX}${target}${FONT_COLOR_SUFFIX}"
+    else
+        echo -e "$(DATE_TIME) ${ERROR} ${action}失败: ${LIGHT_PURPLE_FONT_PREFIX}${TORRENT_FILE}${FONT_COLOR_SUFFIX} -> ${LIGHT_PURPLE_FONT_PREFIX}${target}${FONT_COLOR_SUFFIX}" >&2
+        return 1
+    fi
 }
 
-check_torrent() { [[ -e "${TORRENT_FILE:-}" ]] && handle_torrent; } # 若存在 .torrent 文件才进行处理
+# 检查种子文件是否存在，存在则调用 HANDLE_TORRENT 处理
+# 普通 HTTP/FTP 任务没有 .torrent 文件，此函数直接跳过
+CHECK_TORRENT() {
+    if [ -n "${TORRENT_FILE}" ] && [ -e "${TORRENT_FILE}" ]; then
+        HANDLE_TORRENT
+    fi
+}

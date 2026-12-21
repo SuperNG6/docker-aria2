@@ -4,94 +4,487 @@ on:
   workflow_dispatch:
 
 env:
-  REGISTRY_DOCKER: docker.io
-  REGISTRY_GHCR: ghcr.io
-  IMAGE_NAME: superng6/aria2
+  DOCKER_IMAGE: superng6/aria2
+  GHCR_IMAGE: ghcr.io/superng6/aria2
 
-permissions:
-  contents: read
-  packages: write
-  id-token: write
+concurrency:
+  group: publish-aria2-dev
+  cancel-in-progress: false
 
 jobs:
+  release-guard:
+    name: 检查开发版发布分支
+    runs-on: ubuntu-latest
+    steps:
+      - name: 只允许从 dev 发布
+        if: github.ref != 'refs/heads/dev'
+        run: |
+          echo '开发版镜像只能从 dev 分支发布。' >&2
+          exit 1
+
   build:
     runs-on: ubuntu-latest
+    needs: release-guard
+    permissions:
+      contents: read
+      packages: write
     strategy:
-      fail-fast: false
+      fail-fast: true
       matrix:
-        include:
-          - flavor: webui
-            dockerfile: ./Dockerfile
-            platforms: linux/amd64,linux/arm/v7,linux/arm64
-          - flavor: aria2b
-            dockerfile: ./DockerfileA2B
-            platforms: linux/amd64,linux/arm/v7,linux/arm64
-    
+        s6: [s6v2, s6v3]
+        platform:
+          - linux/amd64
+          - linux/arm/v7
+          - linux/arm64
+        variant:
+          - standard
+          - a2b
     steps:
       - name: 检出代码
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+
+      - name: 设置 QEMU
+        uses: docker/setup-qemu-action@v4
 
       - name: 设置 Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: 登录到 Docker Hub
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
-          registry: ${{ env.REGISTRY_DOCKER }}
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: 登录到 GitHub Container Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
-          registry: ${{ env.REGISTRY_GHCR }}
-          username: ${{ github.actor }}
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: 提取元数据
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: |
-            ${{ env.REGISTRY_DOCKER }}/${{ env.IMAGE_NAME }}
-            ${{ env.REGISTRY_GHCR }}/${{ env.IMAGE_NAME }}
-          tags: |
-            type=raw,value=dev-${{ matrix.flavor }}
-
-      - name: 构建并推送 Docker 镜像
+      - name: 构建并推送单架构镜像（by digest）
         id: build
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
-          file: ${{ matrix.dockerfile }}
-          platforms: ${{ matrix.platforms }}
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=buildx-${{ matrix.flavor }}
-          cache-to: type=gha,mode=max,scope=buildx-${{ matrix.flavor }}
+          file: ./Dockerfile
+          platforms: ${{ matrix.platform }}
+          build-args: |
+            S6_VERSION=${{ matrix.s6 }}
+            VARIANT=${{ matrix.variant }}
+            A2B_DEFAULT=${{ matrix.variant == 'a2b' && 'true' || 'false' }}
+          tags: |-
+            ${{ env.DOCKER_IMAGE }}
+            ${{ env.GHCR_IMAGE }}
+          outputs: type=image,push-by-digest=true,name-canonical=true,push=true
+          # 不启用 buildx cache：项目本身很轻量，且 Dockerfile 里的 aria2b/AriaNg/aria2c
+          # 拉的是 GitHub Releases 最新版，缓存命中会让用户拿到旧版本
 
-      - name: 检查双仓库的最终镜像
+      - name: 导出 digest
+        run: |
+          mkdir -p /tmp/digests
+          digest="${{ steps.build.outputs.digest }}"
+          touch "/tmp/digests/${digest#sha256:}"
+          platform="${{ matrix.platform }}"
+          printf 'PLATFORM_PAIR=%s\n' "${platform//\//-}" >> "$GITHUB_ENV"
+
+      - name: 上传 digest
+        uses: actions/upload-artifact@v7
+        with:
+          name: digests-${{ matrix.s6 }}-${{ matrix.variant }}-${{ env.PLATFORM_PAIR }}
+          path: /tmp/digests/*
+          retention-days: 1
+
+  merge:
+    name: 合并 manifest（${{ matrix.s6 }}·${{ matrix.variant }}）
+    runs-on: ubuntu-latest
+    needs:
+      - release-guard
+      - build
+      - smoke-test
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        s6: [s6v2, s6v3]
+        variant: [standard, a2b]
+        include:
+          - variant: standard
+            flavor: webui
+          - variant: a2b
+            flavor: aria2b
+          - s6: s6v2
+            tag_suffix: ''
+          - s6: s6v3
+            tag_suffix: -s6v3
+    env:
+      DEV_TAG: dev-${{ matrix.flavor }}${{ matrix.tag_suffix }}
+    steps:
+      - name: 下载 ${{ matrix.variant }} digests
+        uses: actions/download-artifact@v8
+        with:
+          path: /tmp/digests
+          pattern: digests-${{ matrix.s6 }}-${{ matrix.variant }}-*
+          merge-multiple: true
+
+      - name: 设置 Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: 登录到 Docker Hub
+        uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: 登录到 GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 合并 manifest 并推送（${{ matrix.variant }}）
+        working-directory: /tmp/digests
+        run: |
+          refs=()
+          for digest in *; do
+            refs+=("${{ env.DOCKER_IMAGE }}@sha256:${digest}")
+          done
+          if (( ${#refs[@]} != 3 )); then
+            echo '每组 manifest 必须包含三个架构的 digest' >&2
+            exit 1
+          fi
+          docker buildx imagetools create \
+            -t "${{ env.DOCKER_IMAGE }}:${DEV_TAG}" \
+            -t "${{ env.GHCR_IMAGE }}:${DEV_TAG}" \
+            "${refs[@]}"
+
+      - name: 检查镜像（${{ matrix.variant }}）
+        run: |
+          docker buildx imagetools inspect "${{ env.DOCKER_IMAGE }}:${DEV_TAG}"
+          docker buildx imagetools inspect "${{ env.GHCR_IMAGE }}:${DEV_TAG}"
+
+  smoke-test:
+    name: 运行检查（${{ matrix.s6 }}·${{ matrix.variant }}·${{ matrix.platform }}）
+    runs-on: ubuntu-latest
+    needs: build
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        s6: [s6v2, s6v3]
+        # s6 × variant × platform 全组合：12 个 job
+        # amd64 跑真实容器场景测试 + 容器内库级回归测试；
+        # arm64 / arm/v7 验证启动、RPC 和 WebUI，
+        # 不跑完整文件处理场景（QEMU 仿真成本较高）
+        variant:
+          - standard
+          - a2b
+        platform:
+          - linux/amd64
+          - linux/arm64
+          - linux/arm/v7
+        include:
+          - variant: standard
+            rpc_port: 16800
+            web_port: 18080
+            a2b_enabled: "false"
+          - variant: a2b
+            rpc_port: 16801
+            web_port: 18081
+            a2b_enabled: "true"
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v7
+
+      # arm 容器在 x86 runner 上经 QEMU 仿真运行；amd64 不需要但 setup-qemu 无害
+      - name: 设置 QEMU
+        uses: docker/setup-qemu-action@v4
+
+      - name: 设置 PLATFORM_PAIR
+        run: |
+          platform="${{ matrix.platform }}"
+          printf 'PLATFORM_PAIR=%s\n' "${platform//\//-}" >> "$GITHUB_ENV"
+          printf 'SMOKE_NAME=aria2-%s-%s-%s\n' "${{ matrix.s6 }}" "${{ matrix.variant }}" "${platform//\//-}" >> "$GITHUB_ENV"
+
+      - name: 登录到 GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 下载 ${{ matrix.platform }} digest
+        uses: actions/download-artifact@v8
+        with:
+          name: digests-${{ matrix.s6 }}-${{ matrix.variant }}-${{ env.PLATFORM_PAIR }}
+          path: /tmp/digest
+
+      - name: 拉取镜像（按 digest，未发布 tag）
+        id: pull
+        env:
+          GHCR_IMAGE: ${{ env.GHCR_IMAGE }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          shopt -s nullglob
+          digest_files=(/tmp/digest/*)
+          if ((${#digest_files[@]} != 1)); then
+            echo "每个架构必须恰有一个 digest 文件" >&2
+            exit 1
+          fi
+          digest=${digest_files[0]##*/}
+          ref="${GHCR_IMAGE}@sha256:${digest}"
+          echo "image=${ref}" >> "$GITHUB_OUTPUT"
+          # --platform 显式拉目标架构：build 的 push-by-digest 产出的是单架构 manifest，
+          # digest 指向的 manifest list 仅含该架构条目。x86 host 上 docker pull 默认按
+          # linux/amd64 匹配会 "no matching manifest"。指定 --platform 拉到本地后，
+          # docker run 再经 QEMU 仿真执行（QEMU 只管 run 仿真，不管 pull 架构选择）
+          docker pull --platform "${PLATFORM}" "${ref}"
+
+      - name: 启动容器
+        env:
+          CONTAINER_NAME: ${{ env.SMOKE_NAME }}
+          IMAGE: ${{ steps.pull.outputs.image }}
+          PLATFORM: ${{ matrix.platform }}
+          RPC_PORT: ${{ matrix.rpc_port }}
+          WEB_PORT: ${{ matrix.web_port }}
+          A2B_ENABLED: ${{ matrix.a2b_enabled }}
+        run: |
+          docker_args=(
+            -d
+            --name "${CONTAINER_NAME}"
+            --platform "${PLATFORM}"
+            -p "${RPC_PORT}:6800"
+            -p "${WEB_PORT}:8080"
+            -v "${CONTAINER_NAME}-config:/config"
+            -v "${CONTAINER_NAME}-downloads:/downloads"
+            -e SECRET=smoketoken
+            -e UT=false
+            -e RUT=false
+            -e WEBUI=true
+            -e PORT=6800
+            -e WEBUI_PORT=8080
+            -e "A2B=${A2B_ENABLED}"
+          )
+
+          if [ "${A2B_ENABLED}" = "true" ]; then
+            docker_args+=(--cap-add NET_ADMIN)
+            if [ -d /lib/modules ]; then
+              docker_args+=(-v /lib/modules:/lib/modules:ro)
+            fi
+          fi
+
+          # --platform 指定目标架构：image ref 是单架构 manifest list digest，
+          # docker run 默认按宿主 linux/amd64 选条目会 "no matching manifest"；
+          # 指定后选 arm 条目，经 QEMU 仿真执行
+          docker run "${docker_args[@]}" "${IMAGE}"
+
+      - name: 等待并检查服务
+        env:
+          CONTAINER_NAME: ${{ env.SMOKE_NAME }}
+          PLATFORM: ${{ matrix.platform }}
+          RPC_PORT: ${{ matrix.rpc_port }}
+          WEB_PORT: ${{ matrix.web_port }}
+          A2B_ENABLED: ${{ matrix.a2b_enabled }}
+        run: |
+          # 不再固定观察 30 秒日志：直接轮询，服务就绪即开始检查；总上限仍为 90 秒，
+          # 照顾 QEMU 仿真下较慢的 ARM 启动。失败时下方会输出容器日志。
+          # aria2c 连通判定：jq -e '.result.version' 解析 JSON，不用 grep '"version"'——
+          # 错误响应体里也可能含 "version" 字样（与 lib/tracker.sh 的 JSON 契约一致）
+          #
+          # a2b 连通判定分平台：
+          #   amd64：断言 aria2b 就绪日志。旧版输出 "aria2b 已启动"，v2.2.0 输出
+          #          "[aria2b] ... started!"；两者都只在 RPC 探测和 iptables/ipset
+          #          初始化全部成功后才输出，比"进程存在"严格
+          #   arm64/arm-v7：GHA ubuntu runner 内核未加载 ip_set/xt_set 模块，QEMU 仿真
+          #          容器无法 modprobe，aria2b 的 ipset 初始化必失败（Cannot open session
+          #          to kernel）。这是平台固有限制而非镜像 bug，故 arm 上 a2b 只验 aria2c
+          #          RPC + WebUI；a2b 的完整连通由 amd64×a2b 兜底
+          REQUIRE_A2B_READY=0
+          if [ "${A2B_ENABLED}" = "true" ] && [ "${PLATFORM}" = "linux/amd64" ]; then
+            REQUIRE_A2B_READY=1
+          fi
+
+          A2B_READY=0
+          for _ in {1..45}; do
+            if docker ps --filter "name=${CONTAINER_NAME}" --filter "status=running" --format '{{.Names}}' | grep -Fx "${CONTAINER_NAME}" >/dev/null \
+              && curl -fsS "http://127.0.0.1:${RPC_PORT}/jsonrpc" \
+                -H 'Content-Type: application/json' \
+                -d '{"jsonrpc":"2.0","method":"aria2.getVersion","id":"smoke","params":["token:smoketoken"]}' \
+                > /tmp/aria2-rpc.json 2> /tmp/aria2-rpc.err \
+              && jq -e '.result.version' /tmp/aria2-rpc.json >/dev/null \
+              && curl -fsS "http://127.0.0.1:${WEB_PORT}/" >/dev/null 2> /tmp/aria2-web.err; then
+              # aria2c RPC + WebUI 已就绪
+              if [ "${A2B_ENABLED}" = "true" ] \
+                && ! docker exec "${CONTAINER_NAME}" crontab -l \
+                  | grep -F 's6-svc -r /var/run/s6/services/aria2b # restart-aria2b' >/dev/null; then
+                echo "a2b 定时重启任务未使用 s6 服务重启命令"
+                exit 1
+              fi
+              if [ "${REQUIRE_A2B_READY}" = "1" ]; then
+                if docker logs "${CONTAINER_NAME}" 2>&1 \
+                  | grep -E 'aria2b 已启动|\[aria2b\].*started!' >/dev/null; then
+                  A2B_READY=1
+                  echo "Smoke test passed (aria2c RPC + WebUI + aria2b 已就绪)"
+                  exit 0
+                fi
+                # aria2b 可能还在 initial() 探测中，继续轮询
+                sleep 2
+                continue
+              fi
+              if [ "${A2B_ENABLED}" = "true" ]; then
+                echo "Smoke test passed (aria2c RPC + WebUI；arm 平台不要求 aria2b iptables/ipset 初始化)"
+              else
+                echo "Smoke test passed (aria2c RPC + WebUI)"
+              fi
+              exit 0
+            fi
+            sleep 2
+          done
+
+          echo "=== Smoke test FAILED ==="
+          if [ "${REQUIRE_A2B_READY}" = "1" ] && [ "${A2B_READY}" = "0" ]; then
+            echo "a2b 变体（amd64）：未找到 aria2b 就绪日志（aria2b 未成功连上 aria2c 或进入 runIdleMode）"
+          fi
+          echo "=== docker ps -a ==="
+          docker ps -a
+          echo "=== RPC response (若有) ==="
+          [ -f /tmp/aria2-rpc.json ] && cat /tmp/aria2-rpc.json || true
+          echo "=== RPC error (若有) ==="
+          [ -f /tmp/aria2-rpc.err ] && cat /tmp/aria2-rpc.err || true
+          echo "=== WebUI error (若有) ==="
+          [ -f /tmp/aria2-web.err ] && cat /tmp/aria2-web.err || true
+          echo "=== docker logs (尾 200 行) ==="
+          docker logs --tail 200 "${CONTAINER_NAME}" || true
+          exit 1
+
+      - name: 核对 s6-overlay 版本
+        run: |
+          if [[ "${{ matrix.s6 }}" == s6v3 ]]; then
+            docker exec "${SMOKE_NAME}" readlink /package/admin/s6-overlay | grep -E 's6-overlay-3\.'
+          else
+            docker exec "${SMOKE_NAME}" test ! -e /package/admin/s6-overlay
+          fi
+
+      - name: WebUI s6 监管测试（${{ matrix.variant }}·仅 amd64）
+        if: matrix.platform == 'linux/amd64'
+        env:
+          CONTAINER_NAME: ${{ env.SMOKE_NAME }}
+          WEB_PORT: ${{ matrix.web_port }}
+        run: |
+          service_dir=/var/run/s6/services/webui
+          docker exec "${CONTAINER_NAME}" s6-svstat "${service_dir}" | grep '^up' >/dev/null
+          before=$(docker exec "${CONTAINER_NAME}" pgrep -x darkhttpd)
+          if [ -z "${before}" ]; then
+            echo "WebUI 已连通但找不到 darkhttpd 进程"
+            exit 1
+          fi
+
+          access_log_probe="/__darkhttpd_access_log_probe__"
+          curl -sS -o /dev/null "http://127.0.0.1:${WEB_PORT}${access_log_probe}"
+          container_logs=$(docker logs "${CONTAINER_NAME}" 2>&1)
+          if [[ "${container_logs}" == *"${access_log_probe}"* ]]; then
+            echo "darkhttpd 访问日志不应输出到容器控制台"
+            exit 1
+          fi
+
+          docker exec "${CONTAINER_NAME}" kill "${before}"
+          for _ in {1..10}; do
+            after=$(docker exec "${CONTAINER_NAME}" pgrep -x darkhttpd 2>/dev/null || true)
+            if [ -n "${after}" ] && [ "${after}" != "${before}" ] \
+              && curl -fsS "http://127.0.0.1:${WEB_PORT}/" >/dev/null; then
+              echo "WebUI s6 监管生效：darkhttpd PID ${before} -> ${after}"
+              exit 0
+            fi
+            sleep 1
+          done
+
+          echo "darkhttpd 退出后未被 s6 正常拉起"
+          docker exec "${CONTAINER_NAME}" s6-svstat "${service_dir}" || true
+          docker logs --tail 100 "${CONTAINER_NAME}" || true
+          exit 1
+
+      - name: WebUI 关闭与 standard A2B 误配置测试（standard·amd64）
+        if: matrix.variant == 'standard' && matrix.platform == 'linux/amd64'
+        env:
+          CONTAINER_NAME: ${{ env.SMOKE_NAME }}-webui-off
+          IMAGE: ${{ steps.pull.outputs.image }}
+        run: |
+          docker run -d \
+            --name "${CONTAINER_NAME}" \
+            --platform linux/amd64 \
+            -e SECRET=smoketoken \
+            -e UT=false \
+            -e RUT=false \
+            -e WEBUI=false \
+            -e A2B=true \
+            "${IMAGE}"
+
+          for _ in {1..15}; do
+            if docker ps --filter "name=${CONTAINER_NAME}" --filter "status=running" \
+              --format '{{.Names}}' | grep -Fx "${CONTAINER_NAME}" >/dev/null \
+              && docker exec "${CONTAINER_NAME}" s6-svstat /var/run/s6/services/webui \
+                | grep '^down' >/dev/null \
+              && ! docker exec "${CONTAINER_NAME}" pgrep -x darkhttpd >/dev/null 2>&1 \
+              && ! docker exec "${CONTAINER_NAME}" test -e /etc/services.d/aria2b/run \
+              && docker exec "${CONTAINER_NAME}" sh -c \
+                '! crontab -l | grep -Fq restart-aria2b'; then
+              echo "WEBUI=false 保持 down；standard A2B=true 未注册无效服务或 cron"
+              exit 0
+            fi
+            sleep 1
+          done
+
+          echo "WEBUI=false 或 standard A2B=true 防护异常"
+          docker exec "${CONTAINER_NAME}" s6-svstat /var/run/s6/services/webui || true
+          docker exec "${CONTAINER_NAME}" crontab -l || true
+          docker exec "${CONTAINER_NAME}" ps -ef || true
+          docker logs --tail 100 "${CONTAINER_NAME}" || true
+          exit 1
+
+      - name: 行为回归测试（隔离容器·仅 amd64）
+        if: matrix.platform == 'linux/amd64'
+        env:
+          IMAGE: ${{ steps.pull.outputs.image }}
+          VARIANT: ${{ matrix.variant }}
+          TEST_PLATFORM: linux/amd64
+          TEST_ARTIFACTS: ${{ runner.temp }}/behavior-tests
+        run: bash tests/run.sh "${IMAGE}" "${VARIANT}"
+
+      - name: 上传行为测试诊断
+        if: failure() && matrix.platform == 'linux/amd64'
+        uses: actions/upload-artifact@v7
+        with:
+          name: behavior-${{ matrix.s6 }}-${{ matrix.variant }}-${{ env.PLATFORM_PAIR }}
+          path: ${{ runner.temp }}/behavior-tests
+          retention-days: 7
+
+      - name: 失败时收集诊断信息
+        if: failure()
+        env:
+          CONTAINER_NAME: ${{ env.SMOKE_NAME }}
+        run: |
+          echo "=== docker ps -a ==="
+          docker ps -a
+          echo "=== docker logs (尾 200 行) ==="
+          docker logs --tail 200 "${CONTAINER_NAME}" || true
+          echo "=== /config 主要文件 ==="
+          docker exec "${CONTAINER_NAME}" sh -c "
+            cat /config/setting.conf 2>/dev/null
+            echo '--- move.log ---'; tail -50 /config/logs/move.log 2>/dev/null
+            echo '--- filter.log ---'; tail -50 /config/logs/文件过滤日志.log 2>/dev/null
+          " || true
+
+      - name: 清理容器
         if: always()
         run: |
-          docker buildx imagetools inspect ${{ env.REGISTRY_DOCKER }}/${{ env.IMAGE_NAME }}:dev-${{ matrix.flavor }}
-          docker buildx imagetools inspect ${{ env.REGISTRY_GHCR }}/${{ env.IMAGE_NAME }}:dev-${{ matrix.flavor }}
-          
-      - name: 生成构建摘要
-        run: |
-          echo "## 🐳 Docker 镜像构建完成 - ${{ matrix.flavor }}" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "### 📋 构建信息" >> $GITHUB_STEP_SUMMARY
-          echo "| 项目 | 详情 |" >> $GITHUB_STEP_SUMMARY
-          echo "|------|------|" >> $GITHUB_STEP_SUMMARY
-          echo "| **镜像变体** | \`${{ matrix.flavor }}\` |" >> $GITHUB_STEP_SUMMARY
-          echo "| **Dockerfile** | \`${{ matrix.dockerfile }}\` |" >> $GITHUB_STEP_SUMMARY
-          echo "| **支持架构** | \`${{ matrix.platforms }}\` |" >> $GITHUB_STEP_SUMMARY
-          echo "| **镜像标签** | \`dev-${{ matrix.flavor }}\` |" >> $GITHUB_STEP_SUMMARY
-          echo "| **镜像摘要** | \`${{ steps.build.outputs.digest }}\` |" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "### 🔧 开发者信息" >> $GITHUB_STEP_SUMMARY
-          echo "- **构建时间**: $(date -u '+%Y-%m-%d %H:%M:%S UTC')" >> $GITHUB_STEP_SUMMARY
-          echo "- **Git 提交**: [\`${GITHUB_SHA:0:7}\`](https://github.com/${{ github.repository }}/commit/${{ github.sha }})" >> $GITHUB_STEP_SUMMARY
-          echo "- **分支**: \`${{ github.ref_name }}\`" >> $GITHUB_STEP_SUMMARY
-          echo "- **触发方式**: \`${{ github.event_name }}\`" >> $GITHUB_STEP_SUMMARY
+          docker rm -f "${{ env.SMOKE_NAME }}" || true
+          docker rm -f "${{ env.SMOKE_NAME }}-webui-off" || true
+          docker volume rm \
+            "${{ env.SMOKE_NAME }}-config" \
+            "${{ env.SMOKE_NAME }}-downloads" \
+            || true

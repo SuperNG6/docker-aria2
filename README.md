@@ -1,6 +1,8 @@
 ![](https://img.shields.io/docker/pulls/superng6/aria2) ![GitHub last commit](https://img.shields.io/github/last-commit/superng6/docker-aria2) ![Docker Image Size (tag)](https://img.shields.io/docker/image-size/superng6/aria2/latest) ![Docker Automated build](https://img.shields.io/docker/automated/superng6/aria2) ![](https://img.shields.io/github/issues-closed/superng6/docker-aria2) ![](https://img.shields.io/github/issues/superng6/docker-aria2) ![GitHub stars](https://img.shields.io/github/stars/superng6/docker-aria2) ![GitHub forks](https://img.shields.io/github/forks/superng6/docker-aria2)
 
 # Docker Aria2的最佳实践
+教程文档：https://superng6.github.io/docker-aria2
+
 Docker Hub：https://hub.docker.com/r/superng6/aria2
 
 GitHub：https://www.github.com/SuperNG6/docker-aria2
@@ -33,56 +35,56 @@ __当前的镜像或多或少都有以下几点不符合的我的需求__
    > 支持检测到重复任务自动删除新创立的重复任务
  - 不能够暂停任务后结束/移动文件
    > BT任务有个特点，就说很容易卡在一个进度就不动了，如果主要文件已下载完成可以执行其他操作就好了
-   > 本镜像支持暂停任务后清理垃圾文件，并移动到已完成目录，并结束该任务
+   > 本镜像支持暂停任务后整理文件，并移动到已完成目录
  - 可屏蔽迅雷等吸血客户端
    > 集成自@makeding/aria2b 项目，感谢
 # 本镜像的一些优点
-- 全平台架构`x86-64`、`arm64`、`armhf`,统一latest tag
-- 做了usermapping，使用你自己的账户权限来运行，这点对于群辉来说尤其重要
-- (a2b-latest镜像）可屏蔽迅雷、qq旋风、影音先锋、百度网盘等吸血客户端`A2B=true`(集成自[@makeding/aria2b](https://github.com/makeding/aria2b)，感谢)
-- 纯aria2，没有包含多于的服务
-- 超小镜像体积 10.77 MB
-- 可以自定义任意二级目录
-- 开放了BT下载DTH监听端口、BT下载监听端口（TCP/UDP 6881），加快下载速度
-- 默认开启DHT并且创建了DHT文件，加速下载
-- 包含了下载完成后自动删除.aria2文件脚本
-- 包含了执行删除正在下载任务事时自动执行删除文件（删除已完成的任务不会删除文件，请放心）和aria2文件的脚本
-- 内置最优的aria2配置文件（修改自[P3TERX/aria2.conf](https://github.com/P3TERX/aria2.conf)，感谢）
-- 内置400多条最新trackers（来自[XIU2 / TrackersListCollection](https://github.com/XIU2/TrackersListCollection)，感谢）
-- 每天自动更新trackers，不需要重启aria2即可生效（来自[P3TERX/aria2.conf](https://github.com/P3TERX/aria2.conf)，感谢）
-- 默认上海时区 Asia/Shanghai
-- 直接设置token，不需要在配置文件里修改
-- 最新静态编译版的aria2c1.3.7（来自[P3TERX/aria2-builder](https://github.com/SuperNG6/Aria2-Pro-Core)，感谢）
-- 解除aria2c下载线程限制
-- 支持自动更新tracker，每次启动容器时会自动更新tracker
-- 手动设置磁盘缓存`CACHE`，默认参数`128M`
-- 可选则开启回收站，删除文件后移动至回收站，防止丢失文件
-- 可选下载任务完成后，保留目录结构移动文件
-- 相对来说最完善的任务处理脚本
-- 更多可手动调节参数，大量选项不需要修改conf文件
-- 全平台镜像统一tag
+- `latest` 提供 aria2c 与 [SuperNG6/AriaNg 增强版](https://github.com/SuperNG6/AriaNg)，`a2b-latest` 额外提供可开关的 aria2b。
+- AriaNg 可在下载中、等待和已停止的任务列表直接展开文件清单；新建 BT／磁力任务时可按文件大小预先排除小文件。
+- 容器可在下载完成后按扩展名、关键词、正则和大小清理文件，并可保留相对目录结构移动到 `completed`。
+- 以 `PUID`／`PGID` 指定的用户运行 aria2c；`/config` 持久化配置、会话、过滤规则和日志。
+- 可选回收站、重复任务检测、磁力元数据种子备份与重命名、暂停后移动。
+- RPC、WebUI、BT/DHT 端口和磁盘缓存可配置，并支持自动更新 tracker。
 
-# Architecture
-### 全平台镜像统一Tag
+## 新版 AriaNg 功能
 
-#### latest (default aria2 with webui ariang)
-docker pull superng6/aria2:latest  
+镜像内置 [SuperNG6/AriaNg 增强版](https://github.com/SuperNG6/AriaNg)：
 
-| Architecture | Tag            |
-| ------------ | -------------- |
-| x86-64       | latest         |
-| arm64        | latest         |
-| armhf        | latest         |
+- **任务列表内嵌文件清单**：在下载中、等待和已停止的任务列表直接展开文件，查看文件名、大小和进度；多目录 BT 任务以目录树展示。
+- **BT／磁力任务文件过滤**：新建磁力链接或种子任务时，可按文件大小筛选要下载的文件。
 
+## 新版 aria2b 功能
 
-#### a2b-latest (屏蔽迅雷、qq旋风、影音先锋、百度网盘等吸血客户端 [@makeding](https://github.com/makeding/aria2b) )
-docker pull superng6/aria2:a2b-latest  
+`a2b-latest` 集成 [SuperNG6/aria2b](https://github.com/SuperNG6/aria2b)：通过 aria2 RPC 识别 BT 连接，按客户端特征和持续上传却无下载进度的行为封禁吸血 peer；支持 IPv4／IPv6 黑名单及自动解除封禁。新版通过 RPC 长连接、批量查询和更高效的进度检测降低长期运行开销；断线重试、启动时同步封禁状态和优雅退出让服务运行更稳定。
 
-| Architecture | Tag            |
-| ------------ | -------------- |
-| x86-64       | a2b-latest         |
-| arm64        | a2b-latest         |
-| armhf        | a2b-latest         |
+## 镜像标签与架构
+
+Docker Hub（`superng6/aria2`）和 GHCR（`ghcr.io/superng6/aria2`）使用相同标签。每个标签支持 x86-64、arm64 和 armhf（ARMv7）。现有部署默认继续使用 s6-overlay v2。切换至 v3 时，在下方示例的镜像标签末尾加 `-s6v3` 即可，配置和卷挂载方式相同。
+
+| s6-overlay | 变体 | 最新标签 | 日期标签（UTC，年-月-日各两位） |
+| --- | --- | --- | --- |
+| v2 | standard | `latest` | `YY-MM-DD` |
+| v2 | a2b | `a2b-latest` | `a2b-YY-MM-DD` |
+| v3 | standard | `latest-s6v3` | `YY-MM-DD-s6v3` |
+| v3 | a2b | `a2b-latest-s6v3` | `a2b-YY-MM-DD-s6v3` |
+
+```bash
+docker pull superng6/aria2:latest
+docker pull superng6/aria2:a2b-latest
+docker pull superng6/aria2:latest-s6v3
+docker pull superng6/aria2:a2b-latest-s6v3
+```
+
+### 本地构建
+
+`./build.sh [standard|a2b|all] [s6v2|s6v3|all]` 默认构建 `standard` 的 v2 镜像。第二个参数优先于环境变量 `S6_VERSION`。本地脚本只生成最新标签，日期标签由发布工作流生成。
+
+```bash
+./build.sh all                # v2 的两个变体
+./build.sh a2b s6v3          # 仅构建 a2b-latest-s6v3
+./build.sh all all            # 四个镜像
+docker build --build-arg S6_VERSION=s6v3 -t superng6/aria2:latest-s6v3 .
+```
 
 ## 往后所有新增功能设置选项均在`/config/setting.conf`
 ### 额外补充文章  
@@ -92,6 +94,29 @@ NAS SSD临时下载盘，Aria2+qbittorrent配置教程
 https://sleele.com/2021/09/04/nas-ssd-aria2-qbittorrent/
 
 # Changelogs
+
+## 2026/09/27
+
+      1、集成 AriaNg 增强版 2.2.3：任务列表可直接展开文件清单，查看文件大小、进度和多目录结构
+      2、新建 BT／磁力任务支持按文件大小筛选下载内容
+      3、更新 aria2b v2.2.5：优化吸血客户端识别与无进度上传检测，降低扫描开销，增强长期运行稳定性
+      4、重构下载事件与配置初始化流程，完善路径保护、文件移动和回收失败时的处理
+
+## 2026/05/24
+
+      1、更新基础环境到 Alpine 3.23
+      2、更新 aria2c 下载核心，继续使用解除线程限制的新版核心
+      3、修复 a2b 镜像构建失败问题
+      4、启动时版本信息补充 AriaNg / aria2b 版本，排查问题更直观
+
+## 2026/05/23
+
+      1、镜像拆分为普通版与 a2b 版，普通用户无需安装 aria2b 相关组件，镜像更干净
+      2、默认 `SECRET=yourtoken` 启动时输出红色安全警告，提醒用户及时更换 token
+      3、修复 BT 重复任务、种子文件处理、tracker 更新、磁盘预分配默认值等问题
+      4、a2b 关闭时不会再反复重启刷日志，启动稳定性更好
+      5、附加功能（移动、回收站、过滤、种子处理、重复任务检测等）统一通过 `/config/setting.conf` 配置，修改后即时生效
+      6、WebUI 启动失败时会输出错误提示，方便排查端口占用等问题
 
 ## 2025/08/12
 
@@ -103,6 +128,9 @@ https://sleele.com/2021/09/04/nas-ssd-aria2-qbittorrent/
 
       1、新增移动文件前判断磁盘空间是否足够功能
       
+<details>
+   <summary>Change Log History</summary>
+
 ## 2025/02/18
 
       1、更新 AriaNg 1.3.10
@@ -169,8 +197,7 @@ https://sleele.com/2021/09/04/nas-ssd-aria2-qbittorrent/
       1、自定义tracker地址变更至`/config/setting.conf`
          现在无需重启容器也能方便修改自定义tracker了
 
-<details>
-   <summary>Change Log History</summary>
+
 
 ## 2021/07/08
 
@@ -292,7 +319,7 @@ https://sleele.com/2021/09/04/nas-ssd-aria2-qbittorrent/
 
       1、添加回收站功能，默认关闭`-e RECYCLE=false`，可选择开启,/downloads/recycle（修改脚本自[P3TERX/aria2.conf](https://github.com/P3TERX/aria2.conf)，感谢）
       2、下载完文件后自动移动到/downloads/completed,默认关闭`-e MOVE=false`，可选择开启（修改脚本自[P3TERX/aria2.conf](https://github.com/P3TERX/aria2.conf)，感谢）
-      3、更换ariac静态编译版本，解除aria2c线程限制（来自[P3TERX/aria2-builder](https://github.com/P3TERX/aria2-builder)，感谢）
+      3、更换aria2静态编译版本，解除aria2c线程限制（来自[P3TERX/aria2-builder](https://github.com/P3TERX/aria2-builder)，感谢）
       4、本次更新的两个选项（回收站，下载完成后移动到completed文件夹）均可手动开关，极大的提升了aria2的使用体验
       5、更新base imgae `lsiobase/alpine:3.11`
       6、优化启动脚本
@@ -351,11 +378,6 @@ https://sleele.com/2021/09/04/nas-ssd-aria2-qbittorrent/
 </details>
 
 # Document
-## 在线webui
-
-我在Gitee上构建了基于ariang主线稳定版的在线webui:  
-仅https https://sleele.gitee.io/#!/downloading  
-http  http://sleele.gitee.io/ariang/#!/downloading  
 
 ## 自行构建webui
 在docker上部署最新版ariang  
@@ -394,26 +416,57 @@ https://hub.docker.com/r/superng6/ariang
 | `--name=aria2` |容器名设置为aria2|
 | `-v 本地文件夹1:/downloads` |Aria2下载位置|
 | `-v 本地文件夹2:/config` |Aria2配置文件位置|
+| `-e TZ=Asia/Shanghai` |容器时区|
 | `-e PUID=1026` |Linux用户UID|
 | `-e PGID=100` |Linux用户GID|
-| `-e SECRET=yourtoken` |Aria2 token|
-| `-e CACHE=1024M` |Aria2磁盘缓存配置|
+| `-e SECRET=yourtoken` |Aria2 token（**警告**：默认值是公开 token，公网部署务必改成随机字符串）|
+| `-e CACHE=128M` |Aria2磁盘缓存配置|
+| `-e QUIET=true` |aria2c 静默模式（屏蔽 stdout/stderr，调试时设为 false）|
 | `-e PORT=6800` | RPC通讯端口 |
-| `-e WEBUI=true` | 启用WEBUI |
+| `-e WEBUI=true` | 启用WEBUI，设置为`false`则不启动AriaNg |
 | `-e WEBUI_PORT=8080` | WEBUI端口 |
-| `-e BTPORT=32516` | DHT和BT监听端口 |
-| `-e UT=true` |启动容器时更新trackers|
-| `-e CTU=` |启动容器时更新自定义trackes地址|
-| `-e RUT=true` |每天凌晨3点更新trackers|
+| `-e BTPORT=32516` | DHT和BT监听端口（TCP/UDP需同时映射）|
+| `-e UT=true` |启动容器时更新trackers并写入配置文件|
+| `-e CTU=` |自定义trackers地址，多个地址用英文逗号分隔|
+| `-e RUT=true` |每天凌晨5点通过RPC更新trackers，无需重启Aria2|
 | `-e SMD=true` |保存磁力链接为种子文件|
-| `-e FA=` |磁盘预分配模式`none`,`falloc`,`trunc`,`prealloc`|
+| `-e FA=falloc` |磁盘预分配模式`none`,`falloc`,`trunc`,`prealloc`（默认 falloc）|
+| `-e A2B=false` |启用 aria2b 屏蔽吸血客户端（仅 a2b 镜像可用，a2b 镜像默认 true）|
+| `-e A2B_DISABLE_LOG=false` |aria2b 静默模式：true 关闭 aria2b 日志输出（仅 a2b 镜像）|
+| `-e CRA2B=2h` |aria2b 定时重启间隔小时数（仅 a2b 镜像），`false`为禁用|
 | `-p 6800:6800` |Aria2 RPC连接端口|
-| `-p 6881:6881` |Aria2 tcp下载端口|
-| `-p 6881:6881/udp` |Aria2 p2p udp下载端口|
+| `-p 8080:8080` |WEBUI端口|
+| `-p 32516:32516` |Aria2 TCP下载端口，对应`BTPORT`|
+| `-p 32516:32516/udp` |Aria2 DHT / P2P UDP端口，对应`BTPORT`|
 | `--restart unless-stopped` |自动重启容器|
+
+> **附加功能配置**：`MOVE / RMTASK / CF / DET / TOR / RRT / MPT` 等附加功能开关一律在 `/config/setting.conf` 配置（持久化、即时生效），不接受 env var。详见下文 `/config/setting.conf 配置说明`。
+
+> **aria2c 配置覆盖**：以下 key 每次启动都被 `cont-init.d/30-config` 用对应 env var 覆盖到 `/config/aria2.conf`，**不要手工编辑这些行**（编辑了也会丢；缺失时会自动补上）：`on-download-*` / `rpc-listen-port` (PORT) / `dht-listen-port` (BTPORT) / `listen-port` (BTPORT) / `bt-save-metadata` (SMD) / `file-allocation` (FA) / `bt-tracker` (UT=true 时由 tracker.sh 写)。其他 aria2.conf 内容用户可自由修改并被保留。
+
+### 容器启动信息
+
+容器启动时会输出镜像版本、组件版本、容器内端口、RPC 安全状态、用户权限以及功能开关摘要。
+其中环境变量控制的项目显示本次启动值，附加下载功能读取 `/config/setting.conf`。
+
+首次启动还没有持久化配置文件时，日志只提示将创建默认配置，不会把模板默认值冒充成用户已有设置。
+RPC token 只显示安全状态，不会在日志中输出实际 token。横幅表示启动配置检查完成，不等同于服务健康检查结果。
 
 ### 自定义tracker地址
 CTU="https://cdn.jsdelivr.net/gh/XIU2/TrackersListCollection@master/best_aria2.txt"
+
+### 上游组件
+
+本镜像由以下组件组合而成，遇到问题时可以分别去对应仓库提 issue：
+
+| 组件 | 仓库 | 当前版本 |
+|------|------|----------|
+| 基础镜像 | [SuperNG6/docker-baseimage-alpine](https://github.com/SuperNG6/docker-baseimage-alpine) | Alpine 3.25.1，搭配 s6-overlay v2.2.0.3 或 v3 |
+| aria2c 二进制 | [SuperNG6/Aria2-Pro-Core](https://github.com/SuperNG6/Aria2-Pro-Core) | 构建时拉 latest release（aria2 1.37.0 + OpenSSL 3.5） |
+| AriaNg WebUI | [SuperNG6/AriaNg](https://github.com/SuperNG6/AriaNg)（基于 mayswind/AriaNg） | 构建时拉最新 release |
+| aria2b（仅 a2b 镜像） | [SuperNG6/aria2b](https://github.com/SuperNG6/aria2b) | 构建时拉最新 release |
+
+aria2b 是 Node.js 程序，启动需要 `--cap-add NET_ADMIN`（用 iptables + ipset 屏蔽吸血客户端）。它会从 `/config/aria2.conf` 读以 `ab-` 为前缀的扩展配置项（如 `ab-bt-scan-interval`、`ab-bt-ban-timeout` 等），用户可以在 aria2.conf 里自定义屏蔽参数。详见 aria2b 仓库 README。
 
 ### `/config/setting.conf` 配置说明(推荐使用)
 推荐使用`setting.conf`进行本镜像附加功能选项设置
@@ -424,6 +477,8 @@ CTU="https://cdn.jsdelivr.net/gh/XIU2/TrackersListCollection@master/best_aria2.t
 # 所有设置无需重启容器,即刻生效
 
 # 删除任务，`delete`为删除任务后删除文件，`recycle`为删除文件至回收站，`rmaria`为只删除.aria2文件
+# 仅在删除正在下载的任务时生效；aria2 删除已暂停的任务、或从“已完成/已停止”列表移除记录时
+# 不触发任何事件，文件保持原位，需要时请先恢复任务再删除，或手动清理
 remove-task=rmaria
 
 # 下载完成后执行操作选项，默认`false`
@@ -445,12 +500,14 @@ delete-empty-dir=true
 # 种子备份位于`/config/backup-torrent`
 handle-torrent=backup-rename
 
-# 删除重复任务，检测已完成文件夹，如果有该任务文件，则删除任务，并删除文件，仅针对文件数量大于1的任务生效
+# 删除重复任务，检测已完成文件夹，如果有该任务文件，则删除任务，并删除文件
+# 仅对文件夹任务生效（多文件任务，或位于子目录中的单文件 BT 任务），普通单文件任务不检测
 # 默认`true`，可选`false`关闭该功能
 remove-repeat-task=true
 
 # 任务暂停后移动文件，部分任务下载至百分之99时无法下载，可以启动本选项
 # 建议仅在需要时开启该功能，使用完后请记得关闭
+# 触发暂停后会先等待 30 秒；任务恢复为 active/waiting 则不移动，仍为 paused 才移动
 # 默认`false`，可选`true`开启该功能
 move-paused-task=false
 
@@ -465,6 +522,7 @@ move-paused-task=false
 # 可自定义；如需启用请删除对应行的注释 # 
 
 # 排除小文件。低于此大小的文件将在下载完成后被删除。
+# 按实际字节数比较；单位可用 k、M、G（1024 进制），不带单位时按 512 字节块计算。
 #min-size=10M
 
 # 保留文件类型。其它文件类型将在下载完成后被删除。
@@ -514,14 +572,14 @@ docker run -d \
   -v $PWD/config:/config \
   -v $PWD/downloads:/downloads \
   --restart unless-stopped \
-  superng6/aria2:webui-latest
+  superng6/aria2:latest
   ```
 docker-compose  
   ```yml
 version: "3.1"
 services:
   aria2:
-    image: superng6/aria2:webui-latest
+    image: superng6/aria2:latest
     container_name: aria2
     network_mode: host
     environment:
@@ -571,7 +629,7 @@ services:
     volumes:
       - $PWD/config:/config
       - $PWD/downloads:/downloads
-      - /lib/modules:/lib/modules
+      - /lib/modules:/lib/modules:ro
     restart: unless-stopped   
 ```
 

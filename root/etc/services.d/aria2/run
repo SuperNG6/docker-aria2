@@ -1,15 +1,18 @@
 #!/usr/bin/with-contenv bash
-# shellcheck shell=bash
-# 启动 aria2 服务
-set -euo pipefail
+# aria2c 服务启动脚本（由 s6-overlay 管理，崩溃后自动重启）
+# s6-setuidgid abc：以非 root 的 abc 用户运行，避免下载文件权限问题
+# 用数组装命令行参数：变量统一加引号，SECRET 含空格或特殊字符也能完整传入
+# SECRET 为空时不带 --rpc-secret 参数（aria2c 视为不启用密钥）
 
-if [[ -n "${SECRET:-}" ]]; then
-	SECRET_TOKEN="--rpc-secret=${SECRET}"
-fi
+ARGS=(
+    s6-setuidgid abc aria2c
+    --conf-path=/config/aria2.conf
+    --disk-cache="$CACHE"
+    --quiet="$QUIET"
+)
 
-exec \
-	s6-setuidgid abc aria2c \
-	--conf-path=/config/aria2.conf \
-	${SECRET_TOKEN:+"${SECRET_TOKEN}"} \
-	--disk-cache="${CACHE:-128M}" \
-	--quiet="${QUIET:-true}"
+[ -n "$SECRET" ] && ARGS+=(--rpc-secret="$SECRET")
+
+exec "${ARGS[@]}" \
+    > /dev/stdout \
+    2> /dev/stderr

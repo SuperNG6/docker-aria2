@@ -1,30 +1,36 @@
 #!/usr/bin/with-contenv bash
-# shellcheck shell=bash
-# shellcheck disable=SC1091
-# 初始化目录、配置与日志文件（仅在容器启动）
-set -euo pipefail
-. /aria2/scripts/lib/logger.sh
-# 供 config_apply_setting_defaults 使用的依赖
-# 引入依赖库
-# common.sh 已引入 logger.sh
-. /aria2/scripts/lib/common.sh
-. /aria2/scripts/lib/config.sh
+# 容器启动第二步：初始化配置文件和目录结构
+# 首次启动时将内置默认配置复制到 /config（持久化卷）
+# 后续启动时通过 SED_CONF 把用户已有配置合并到新模板（升级时保留旧值）
 
-# 此处不再手工定义路径，统一由 path.sh/config.sh 内的 get_base_paths 提供
+# 创建必要的目录（卷挂载后可能不存在子目录）
+mkdir -p \
+    /config/ssl \
+    /config/logs \
+    /config/backup-torrent \
+    /downloads/completed \
+    /downloads/recycle
 
-# 目录
-mkdir -p "${CONFIG_DIR}/ssl" "${LOG_DIR}" "${BAK_TORRENT_DIR}" "${DOWNLOAD_PATH}/completed" "${DOWNLOAD_PATH}/recycle"
+# aria2.conf：首次启动复制默认；已存在则保留用户配置
+[ -e /config/aria2.conf ] || cp /aria2/conf/aria2.conf.default /config/aria2.conf
 
-# 配置文件按模板初始化
-[[ -f "${ARIA2_CONF}" ]] || cp /aria2/conf/aria2.conf.default "${ARIA2_CONF}"
-[[ -f "${SETTING_FILE}" ]] || cp /aria2/conf/setting.conf "${SETTING_FILE}"
-[[ -f "${FILTER_FILE}" ]] || cp /aria2/conf/文件过滤.conf "${FILTER_FILE}"
+# setting.conf：首次启动复制默认；已存在则合并到新模板（保留旧值 + 引入新键）
+# 注：setting.conf 是用户行为配置的唯一接口，env var 不在此参与（修改请直接编辑该文件）
+if [ -e /config/setting.conf ]; then
+    . /aria2/scripts/lib/config.sh
+    SED_CONF
+else
+    cp /aria2/conf/setting.conf /config/setting.conf
+fi
 
-# 必需空文件
-[[ -f "${SESSION_FILE}" ]] || : > "${SESSION_FILE}"
-[[ -f "${DHT_FILE}" ]] || : > "${DHT_FILE}"
+# 文件过滤.conf：首次启动复制默认
+[ -e /config/文件过滤.conf ] || cp /aria2/conf/文件过滤.conf /config/文件过滤.conf
 
-# setting.conf 缺省回填/容错回写：
-# 将模板复制为临时文件 → 覆盖用户现有值 → 为缺失键填默认值 → 原子替换回 setting.conf
-config_load_setting || true
-config_apply_setting_defaults || true
+# 运行时数据文件：aria2 会话与 DHT 路由表
+[ -e /config/aria2.session ] || touch /config/aria2.session
+[ -e /config/dht.dat ]       || touch /config/dht.dat
+
+# 各功能日志文件按需创建（缺一即补）
+for log in move.log recycle.log delete.log 文件过滤日志.log; do
+    [ -e "/config/logs/${log}" ] || touch "/config/logs/${log}"
+done
