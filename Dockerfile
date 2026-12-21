@@ -8,15 +8,16 @@ FROM base-${S6_VERSION} AS builder
 RUN apk add --no-cache unzip
 
 RUN case "$(uname -m)" in \
-         x86_64)        ARCH=x86_64 ;; \
+         x86_64)        ARCH=amd64 ;; \
          aarch64)       ARCH=arm64 ;; \
-         armv7l|armv6l) ARCH=armhf ;; \
+         armv7l)        ARCH=armv7 ;; \
          i386|i686)     ARCH=i386 ;; \
          *) echo "unsupported arch: $(uname -m)" >&2; exit 1 ;; \
        esac \
     && curl -fsSL -o /tmp/aria2.tar.gz \
-       "https://github.com/SuperNG6/Aria2-Pro-Core/releases/latest/download/aria2-static-linux-${ARCH}.tar.gz" \
-    && tar -xzf /tmp/aria2.tar.gz -C /usr/local/bin \
+       "https://github.com/SuperNG6/aria2/releases/latest/download/aria2-linux-${ARCH}.tar.gz" \
+    && tar -xzf /tmp/aria2.tar.gz -C /usr/local/bin ./aria2c \
+    && /usr/local/bin/aria2c --version \
     && rm -f /tmp/aria2.tar.gz
 
 RUN LATEST_URL=$(curl -fsSL -o /dev/null -w '%{url_effective}' \

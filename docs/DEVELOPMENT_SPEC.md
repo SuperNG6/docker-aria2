@@ -19,9 +19,9 @@
 
 Dockerfile 的全局构建参数 `S6_VERSION` 同时选择 builder 和最终镜像的基础镜像。两版共用 `ALPINE_VERSION`（默认 `3.25.1`），`s6v2` 使用 `superng6/alpine:${ALPINE_VERSION}`，`s6v3` 使用 `superng6/alpine:${ALPINE_VERSION}-s6v3`。v3 通过兼容层复用 `cont-init.d` 和 `services.d`。`./build.sh all all` 在本机构建两种版本的全部变体，`all` 仅供脚本展开。仓库没有固定基础镜像 digest，也未在 Dockerfile 中安装 `bash`、`curl`、`wget` 或 s6：构建与启动依赖基础镜像提供这些命令、`/init`、`with-contenv`、`s6-setuidgid`、`s6-svc` 和 `abc` 用户。脚本还调用 `chown`、`crond`、`crontab`、`realpath`、`stat`、`du`、`df`、`awk`、`sed`、`sort` 等工具；跨盘空间检查需要 `du -sb`、`df --output=avail -B1` 和 `stat -c %d` 的实现。Dockerfile 默认 `PUID=1026`、`PGID=100`；`40-config` 将 `/config`、`/www`、`/downloads` 递归授权给 `abc`。基础镜像的具体包版本和预设 UID/GID 不由本仓库锁定。
 
-builder 额外安装 `unzip`，从最新 release 下载 Aria2-Pro-Core 静态 aria2c 和 AriaNg AllInOne。最终镜像额外安装 `darkhttpd`、`jq`、`findutils`。`VARIANT=a2b` 再增加 `iptables`、`iptables-legacy`、`ipset`、`nodejs` 和 aria2b；`standard` 删除 aria2b 服务目录。`A2B_DEFAULT` 与变体配套，供运行时默认开关使用。仓库的 compose 示例和 CI 为 a2b 提供 `NET_ADMIN`，并在可用时只读挂载 `/lib/modules`；a2b 启动脚本将 `/config/aria2.conf` 路径传给 aria2b。
+builder 额外安装 `unzip`，从最新 release 下载 SuperNG6/aria2 静态 aria2c 和 AriaNg AllInOne。最终镜像额外安装 `darkhttpd`、`jq`、`findutils`。`VARIANT=a2b` 再增加 `iptables`、`iptables-legacy`、`ipset`、`nodejs` 和 aria2b；`standard` 删除 aria2b 服务目录。`A2B_DEFAULT` 与变体配套，供运行时默认开关使用。仓库的 compose 示例和 CI 为 a2b 提供 `NET_ADMIN`，并在可用时只读挂载 `/lib/modules`；a2b 启动脚本将 `/config/aria2.conf` 路径传给 aria2b。
 
-builder 在目标架构环境运行，按 `uname -m` 选择资产：`x86_64 → x86_64`、`aarch64 → arm64`、`armv7l/armv6l → armhf`、`i386/i686 → i386`；未知架构构建失败。本地使用 `./build.sh [standard|a2b|all]` 同时设置 `VARIANT` 与 `A2B_DEFAULT`。默认 `--no-cache`，使最新上游 release 在重建时重新下载。
+builder 在目标架构环境运行，按 `uname -m` 选择资产：`x86_64 → amd64`、`aarch64 → arm64`、`armv7l → armv7`、`i386/i686 → i386`；未知架构构建失败。本地使用 `./build.sh [standard|a2b|all]` 同时设置 `VARIANT` 与 `A2B_DEFAULT`。默认 `--no-cache`，使最新上游 release 在重建时重新下载。
 
 ## 3. 启动顺序与服务监管
 

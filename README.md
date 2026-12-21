@@ -462,7 +462,7 @@ CTU="https://cdn.jsdelivr.net/gh/XIU2/TrackersListCollection@master/best_aria2.t
 | 组件 | 仓库 | 当前版本 |
 |------|------|----------|
 | 基础镜像 | [SuperNG6/docker-baseimage-alpine](https://github.com/SuperNG6/docker-baseimage-alpine) | Alpine 3.25.1，搭配 s6-overlay v2.2.0.3 或 v3 |
-| aria2c 二进制 | [SuperNG6/Aria2-Pro-Core](https://github.com/SuperNG6/Aria2-Pro-Core) | 构建时拉 latest release（aria2 1.37.0 + OpenSSL 3.5） |
+| aria2c 二进制 | [SuperNG6/aria2](https://github.com/SuperNG6/aria2/releases/latest) | 构建时下载最新 Release 的 Linux 静态版 |
 | AriaNg WebUI | [SuperNG6/AriaNg](https://github.com/SuperNG6/AriaNg)（基于 mayswind/AriaNg） | 构建时拉最新 release |
 | aria2b（仅 a2b 镜像） | [SuperNG6/aria2b](https://github.com/SuperNG6/aria2b) | 构建时拉最新 release |
 
