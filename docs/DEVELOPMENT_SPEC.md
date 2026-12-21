@@ -17,7 +17,7 @@
 
 ## 2. 构建产物与依赖
 
-builder 和最终镜像均基于 `superng6/alpine:3.23`。仓库没有固定基础镜像 digest，也未在 Dockerfile 中安装 `bash`、`curl`、`wget` 或 s6：构建与启动依赖基础镜像提供这些命令、`/init`、`with-contenv`、`s6-setuidgid`、`s6-svc` 和 `abc` 用户。脚本还调用 `chown`、`crond`、`crontab`、`realpath`、`stat`、`du`、`df`、`awk`、`sed`、`sort` 等工具；跨盘空间检查需要 `du -sb`、`df --output=avail -B1` 和 `stat -c %d` 的实现。Dockerfile 默认 `PUID=1026`、`PGID=100`；`40-config` 将 `/config`、`/www`、`/downloads` 递归授权给 `abc`。基础镜像的具体包版本和预设 UID/GID 不由本仓库锁定。
+Dockerfile 的全局构建参数 `S6_VERSION` 同时选择 builder 和最终镜像的基础镜像。两版共用 `ALPINE_VERSION`（默认 `3.25.1`），`s6v2` 使用 `superng6/alpine:${ALPINE_VERSION}`，`s6v3` 使用 `superng6/alpine:${ALPINE_VERSION}-s6v3`。v3 通过兼容层复用 `cont-init.d` 和 `services.d`。`./build.sh all all` 在本机构建两种版本的全部变体，`all` 仅供脚本展开。仓库没有固定基础镜像 digest，也未在 Dockerfile 中安装 `bash`、`curl`、`wget` 或 s6：构建与启动依赖基础镜像提供这些命令、`/init`、`with-contenv`、`s6-setuidgid`、`s6-svc` 和 `abc` 用户。脚本还调用 `chown`、`crond`、`crontab`、`realpath`、`stat`、`du`、`df`、`awk`、`sed`、`sort` 等工具；跨盘空间检查需要 `du -sb`、`df --output=avail -B1` 和 `stat -c %d` 的实现。Dockerfile 默认 `PUID=1026`、`PGID=100`；`40-config` 将 `/config`、`/www`、`/downloads` 递归授权给 `abc`。基础镜像的具体包版本和预设 UID/GID 不由本仓库锁定。
 
 builder 额外安装 `unzip`，从最新 release 下载 Aria2-Pro-Core 静态 aria2c 和 AriaNg AllInOne。最终镜像额外安装 `darkhttpd`、`jq`、`findutils`。`VARIANT=a2b` 再增加 `iptables`、`iptables-legacy`、`ipset`、`nodejs` 和 aria2b；`standard` 删除 aria2b 服务目录。`A2B_DEFAULT` 与变体配套，供运行时默认开关使用。仓库的 compose 示例和 CI 为 a2b 提供 `NET_ADMIN`，并在可用时只读挂载 `/lib/modules`；a2b 启动脚本将 `/config/aria2.conf` 路径传给 aria2b。
 
@@ -78,7 +78,7 @@ RPC 统一经 [`lib/rpc.sh`](../root/aria2/scripts/lib/rpc.sh) 的 `RPC_CALL` �
 
 [`tests/lint.sh`](../tests/lint.sh) 运行 `bash -n`、ShellCheck、测试工具自检和 `git diff --check`。[`tests/run.sh`](../tests/run.sh) 为每个场景建独立容器与匿名卷并行执行，以 `abc` 运行库或生命周期测试；需要重启的场景复用同一卷。真实生命周期测试通过 aria2 RPC、正式 hook 和本地固定夹具验证结果，不直接 source 生产库或手写其全局变量；异步结果使用有上限的条件轮询。[`tests/mutate.sh`](../tests/mutate.sh) 在专用容器注入故障以验证关键断言。场景清单见 [测试说明](../tests/README.md)。
 
-[构建工作流](../.github/workflows/Build%20Image.yml) 手动触发；非 `master` 分支会明确失败，防止误发布正式镜像。`master` 上覆盖 `standard`、`a2b` 两种变体与 `linux/amd64`、`linux/arm/v7`、`linux/arm64` 三种平台，共六种组合。单架构镜像先按 digest 推送，再做服务连通 smoke-test；amd64 额外运行完整行为测试，a2b 完整就绪也只在 amd64 验证。构建矩阵和 smoke-test 均成功后才合并 manifest，并发布 `latest`、`<date>`、`a2b-latest`、`a2b-<date>` 到 Docker Hub 与 GHCR。[Shell Lint 工作流](../.github/workflows/Shell%20Lint.yml) 对相关 PR/push 运行 ShellCheck 与 actionlint。
+[构建工作流](../.github/workflows/Build%20Image.yml) 仅允许从 `master` 手动发布，同一时间只执行一轮发布。两种 s6 版本 × `standard`、`a2b` 两种变体 × `linux/amd64`、`linux/arm/v7`、`linux/arm64` 三种平台，共 12 种组合。单架构镜像先按 digest 推送，按版本、变体和平台隔离 artifact，再做服务连通和版本检查；amd64 额外运行完整行为测试，a2b 完整就绪也只在 amd64 验证。全部通过后，按版本和变体分别合并三个架构的 manifest，向 Docker Hub 和 GHCR 发布[四组标签](../README.md#镜像标签与架构)，同一轮使用统一的 UTC 日期。[Shell Lint 工作流](../.github/workflows/Shell%20Lint.yml) 对相关 PR/push 运行 ShellCheck 与 actionlint。
 
 ```bash
 bash tests/lint.sh
@@ -86,6 +86,10 @@ bash tests/lint.sh
 bash tests/run.sh superng6/aria2:latest standard
 ./build.sh a2b
 bash tests/run.sh superng6/aria2:a2b-latest a2b
+
+./build.sh all s6v3
+bash tests/run.sh superng6/aria2:latest-s6v3 standard
+bash tests/run.sh superng6/aria2:a2b-latest-s6v3 a2b
 ```
 
 ## 8. 已评估的边界（审查时不要重复报告）

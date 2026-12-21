@@ -1,5 +1,6 @@
 services:
   aria2:
+    # 使用 s6-overlay v3 时将标签改为 a2b-latest-s6v3
     image: superng6/aria2:a2b-latest
     container_name: aria2
     network_mode: host

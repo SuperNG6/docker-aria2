@@ -57,27 +57,34 @@ __当前的镜像或多或少都有以下几点不符合的我的需求__
 
 `a2b-latest` 集成 [SuperNG6/aria2b](https://github.com/SuperNG6/aria2b)：通过 aria2 RPC 识别 BT 连接，按客户端特征和持续上传却无下载进度的行为封禁吸血 peer；支持 IPv4／IPv6 黑名单及自动解除封禁。新版通过 RPC 长连接、批量查询和更高效的进度检测降低长期运行开销；断线重试、启动时同步封禁状态和优雅退出让服务运行更稳定。
 
-# Architecture
-### 全平台镜像统一Tag
+## 镜像标签与架构
 
-#### latest (default aria2 with webui ariang)
-docker pull superng6/aria2:latest  
+Docker Hub（`superng6/aria2`）和 GHCR（`ghcr.io/superng6/aria2`）使用相同标签。每个标签支持 x86-64、arm64 和 armhf（ARMv7）。现有部署默认继续使用 s6-overlay v2。切换至 v3 时，在下方示例的镜像标签末尾加 `-s6v3` 即可，配置和卷挂载方式相同。
 
-| Architecture | Tag            |
-| ------------ | -------------- |
-| x86-64       | latest         |
-| arm64        | latest         |
-| armhf        | latest         |
+| s6-overlay | 变体 | 最新标签 | 日期标签（UTC，年-月-日各两位） |
+| --- | --- | --- | --- |
+| v2 | standard | `latest` | `YY-MM-DD` |
+| v2 | a2b | `a2b-latest` | `a2b-YY-MM-DD` |
+| v3 | standard | `latest-s6v3` | `YY-MM-DD-s6v3` |
+| v3 | a2b | `a2b-latest-s6v3` | `a2b-YY-MM-DD-s6v3` |
 
+```bash
+docker pull superng6/aria2:latest
+docker pull superng6/aria2:a2b-latest
+docker pull superng6/aria2:latest-s6v3
+docker pull superng6/aria2:a2b-latest-s6v3
+```
 
-#### a2b-latest (屏蔽迅雷、qq旋风、影音先锋、百度网盘等吸血客户端 [@makeding](https://github.com/makeding/aria2b) )
-docker pull superng6/aria2:a2b-latest  
+### 本地构建
 
-| Architecture | Tag            |
-| ------------ | -------------- |
-| x86-64       | a2b-latest         |
-| arm64        | a2b-latest         |
-| armhf        | a2b-latest         |
+`./build.sh [standard|a2b|all] [s6v2|s6v3|all]` 默认构建 `standard` 的 v2 镜像。第二个参数优先于环境变量 `S6_VERSION`。本地脚本只生成最新标签，日期标签由发布工作流生成。
+
+```bash
+./build.sh all                # v2 的两个变体
+./build.sh a2b s6v3          # 仅构建 a2b-latest-s6v3
+./build.sh all all            # 四个镜像
+docker build --build-arg S6_VERSION=s6v3 -t superng6/aria2:latest-s6v3 .
+```
 
 ## 往后所有新增功能设置选项均在`/config/setting.conf`
 ### 额外补充文章  
@@ -454,7 +461,7 @@ CTU="https://cdn.jsdelivr.net/gh/XIU2/TrackersListCollection@master/best_aria2.t
 
 | 组件 | 仓库 | 当前版本 |
 |------|------|----------|
-| 基础镜像 | [SuperNG6/docker-baseimage-alpine](https://github.com/SuperNG6/docker-baseimage-alpine) | Alpine 3.23 + s6-overlay v2.2.0.3 |
+| 基础镜像 | [SuperNG6/docker-baseimage-alpine](https://github.com/SuperNG6/docker-baseimage-alpine) | Alpine 3.25.1，搭配 s6-overlay v2.2.0.3 或 v3 |
 | aria2c 二进制 | [SuperNG6/Aria2-Pro-Core](https://github.com/SuperNG6/Aria2-Pro-Core) | 构建时拉 latest release（aria2 1.37.0 + OpenSSL 3.5） |
 | AriaNg WebUI | [SuperNG6/AriaNg](https://github.com/SuperNG6/AriaNg)（基于 mayswind/AriaNg） | 构建时拉最新 release |
 | aria2b（仅 a2b 镜像） | [SuperNG6/aria2b](https://github.com/SuperNG6/aria2b) | 构建时拉最新 release |

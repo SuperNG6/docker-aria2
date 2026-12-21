@@ -6,7 +6,7 @@
 
 docker-aria2 面向需要在 NAS 或 Linux 主机上持续下载的用户。它提供可持久化的 aria2 下载服务、AriaNg WebUI，以及任务结束后的文件整理能力。用户可将 `/config` 和 `/downloads` 映射到宿主机，并用 `PUID`、`PGID` 控制下载文件的所有者。
 
-镜像有两种变体：`standard` 提供 aria2c 与 WebUI；`a2b` 额外提供可开关的 aria2b，用于识别并封禁部分 BT 客户端。项目的 a2b 部署示例授予 `NET_ADMIN`，并只读挂载主机的 `/lib/modules`。
+镜像默认使用 s6-overlay v2，带 `-s6v3` 后缀的标签使用 v3。两种版本均提供两种变体：`standard` 提供 aria2c 与 WebUI；`a2b` 额外提供可开关的 aria2b，用于识别并封禁部分 BT 客户端。项目的 a2b 部署示例授予 `NET_ADMIN`，并只读挂载主机的 `/lib/modules`。
 
 ## 2. 已实现的用户能力
 

@@ -4,7 +4,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 files=()
 # 同时检查未提交的新文件，本地与 CI 使用同一发现规则。
 while IFS= read -r -d '' file; do
-    if head -n 1 "${file}" | grep -Eq '^#!/(usr/bin/env (ba)?sh|bin/(ba)?sh|usr/bin/with-contenv (ba)?sh)($| )'; then
+    if head -n 1 "${file}" | grep -E >/dev/null '^#!/(usr/bin/env (ba)?sh|bin/(ba)?sh|usr/bin/with-contenv (ba)?sh)($| )'; then
         files+=("${file}")
     fi
 done < <(find root tests -type f -print0)

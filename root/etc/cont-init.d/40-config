@@ -14,7 +14,7 @@ find /aria2/scripts -name "*.sh" -exec chmod a+x {} \;
 
 # 向 crontab 注册 aria2b 定时重启任务（aria2b 长时间运行可能积压连接，定期重启保活）
 # CRA2B=false 则移除已有任务；CRA2B 为数字小时数（1-24），其他值回退默认 2 小时
-# aria2b v2.2.0 由 Node.js 启动，进程名不是 aria2b；直接通过 s6 v2 重启对应服务。
+# aria2b v2.2.0 由 Node.js 启动，进程名不是 aria2b；直接通过 s6 重启对应服务。
 _register_a2b_restart() {
     local marker="restart-aria2b"
     # 无论如何先清除旧任务，避免重复

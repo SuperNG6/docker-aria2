@@ -20,13 +20,17 @@ bash tests/run.sh superng6/aria2:latest standard lib:paths
 
 bash build.sh a2b
 bash tests/run.sh superng6/aria2:a2b-latest a2b
+
+./build.sh all s6v3
+bash tests/run.sh superng6/aria2:latest-s6v3 standard
+bash tests/run.sh superng6/aria2:a2b-latest-s6v3 a2b
 ```
 
 宿主需要 Bash、Docker 和 openssl（`rpc-tls` 临时生成自签证书，私钥不进仓库）；静态检查还需要 ShellCheck。
 测试使用镜像里的 GNU 工具、aria2 和真实 `/init`。
 不挂载用户的下载目录、不使用现有容器、不发布宿主端口。每个场景新建一个容器与匿名卷，退出时删除。
 场景之间互不共享状态，默认 4 个并行（`TEST_JOBS` 调整）；含 30 秒暂停等待的慢场景最先启动。
-两个变体默认用本机架构；CI 用 `TEST_PLATFORM=linux/amd64` 明确指定。ARM 的 CI smoke-test 保留原编排。
+两个变体默认用本机架构；CI 用 `TEST_PLATFORM=linux/amd64` 明确指定。两个 s6 版本在 ARM 上均运行 smoke-test，在 amd64 上运行完整场景。
 
 失败时打印场景名、断言、预期/实际值，并保存场景输出、容器日志、文件清单和项目磁盘日志。
 通过 `TEST_ARTIFACTS=/tmp/aria2-results` 固定输出目录；默认放在本机临时目录。不要对正常日志逐字快照。
