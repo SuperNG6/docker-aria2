@@ -198,8 +198,19 @@ PRINT_CORE_INFO() {
     tag=$(cat /aria2/core.version 2>/dev/null)
     build=$(jq -r '"\(.target) · \(.commit[0:8])"' /aria2/build-info.json 2>/dev/null)
     printf '   SuperNG6 核心: %s (%s)\n' "${tag:-未知}" "${build:-未知}"
-    immediate=$(awk -F= '/^bt-remove-unselected-file-immediately=/{v=$2} END{sub(/\r$/, "", v); print v}' "$conf")
-    proxy=$(awk '/^bt-tracker-proxy=/{v=$0} END{sub(/\r$/, "", v); print v ~ /^bt-tracker-proxy=./ ? "true" : "false"}' "$conf")
+    # 按核心规则去掉键值两侧空白，重复项以最后一条为准。只输出开关，避免记录代理地址。
+    read -r immediate proxy < <(awk -F= '
+        {
+            key = $1
+            gsub(/^[[:space:]]+|[[:space:]]+$/, "", key)
+            if (key != "bt-remove-unselected-file-immediately" && key != "bt-tracker-proxy") next
+            value = $2
+            gsub(/^[[:space:]]+|[[:space:]]+$/, "", value)
+            if (key == "bt-tracker-proxy") proxy = (length(value) > 0)
+            else immediate = (value == "" || value == "true")
+        }
+        END { print (immediate ? "true" : "false"), (proxy ? "true" : "false") }
+    ' "$conf")
     if [[ -v BT_TRACKER_PROXY ]]; then
         proxy=false
         [ -z "$BT_TRACKER_PROXY" ] || proxy=true

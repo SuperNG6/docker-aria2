@@ -48,7 +48,11 @@ __当前的镜像或多或少都有以下几点不符合的我的需求__
 
 ## SuperNG6 下载核心（dev）
 
+开发版镜像使用 `dev-webui`（标准版）或 `dev-aria2b`（含 aria2b）。使用 s6-overlay v3 时选择 `dev-webui-s6v3` 或 `dev-aria2b-s6v3`。例如运行 `docker pull superng6/aria2:dev-webui`。下方的 `latest` 系列标签仍指向稳定版。
+
 镜像使用 [SuperNG6/aria2](https://github.com/SuperNG6/aria2/releases/latest) 的 Linux 静态版。启动日志显示实际发布标签、架构、提交、BT 即时清理和 Tracker 代理状态。查看容器中 `/aria2/build-info.json` 可核对依赖版本及二进制 SHA-256。
+
+启动时可用 `docker logs aria2` 查看「BT 取消选择即时清理」和「Tracker SOCKS5」。横幅读取已有的 `/config/aria2.conf`，首次启动读取默认模板。两项均支持等号两侧的空格、制表符和 Windows 换行，同一项重复时以最后一条未注释的设置为准。`BT_TRACKER_PROXY` 环境变量优先，显式留空会禁用代理。横幅只显示开关状态，不显示代理地址或凭据。启动后通过 RPC 修改的设置请在 AriaNg 中查看。
 
 **升级不会覆盖已有配置。** 新安装使用下表的默认值。已有用户可对照 [aria2.conf.default](root/aria2/conf/aria2.conf.default) 修改 `/config/aria2.conf` 的对应行，重启容器后生效。修改分片大小前建议先完成已有的 HTTP 任务，以免旧控制文件与新分片长度不兼容。
 
@@ -76,6 +80,8 @@ environment:
 未指定地址时默认直连。设置后 HTTP(S) 和 UDP Tracker 走专用代理，失败不会自动回退直连。UDP 需要代理支持 UDP ASSOCIATE。Peer 仍可看到你的出口 IP。DHT、PEX、普通下载及 `UT`、`RUT` 获取列表的 curl 请求不受此设置影响。已有任务不支持热切换代理，建议在添加任务前配置。
 
 ## 新版 AriaNg 功能
+
+开发版配合 [AriaNg 2.3.0](https://github.com/SuperNG6/AriaNg/releases/tag/2.3.0) 或更新版本，可在「BitTorrent 设置」中为新任务选择保留文件、完成后删除或取消选择时立即清理。小文件过滤沿用任务的清理模式。全局变更只影响之后创建的任务。新建任务时也可以单独填写 Tracker 代理地址。HTTP 设置支持超过 16 路连接、`256K` 分片和扩展重试。
 
 镜像内置 [SuperNG6/AriaNg 增强版](https://github.com/SuperNG6/AriaNg)：
 

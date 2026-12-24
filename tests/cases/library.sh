@@ -378,6 +378,16 @@ t_startup_banner_contract() {
     [[ "${out}" != *"(Aria2)"* ]] || fail+=" aria2-version"
     [[ "${out}" != *"${secret}"* ]] || fail+=" secret"
 
+    # 与核心的配置解析一致：去除键值两端空白，同名键取最后一条。
+    printf 'bt-remove-unselected-file-immediately=false\n  bt-remove-unselected-file-immediately = true  \r\n\tbt-tracker-proxy = socks5://private.example:1234 \r\n#bt-tracker-proxy=\n' > "$conf"
+    out=$(bash /etc/cont-init.d/11-version "$conf" "$setting" 2>&1)
+    [[ $out == *"BT 取消选择即时清理: [启用]"* && $out == *"Tracker SOCKS5: [启用]"* && $out != *private.example* ]] || fail+=" whitespace"
+    out=$(BT_TRACKER_PROXY='' bash /etc/cont-init.d/11-version "$conf" "$setting" 2>&1)
+    [[ $out == *"Tracker SOCKS5: [禁用]"* ]] || fail+=" proxy-override"
+    printf 'bt-remove-unselected-file-immediately\nbt-tracker-proxy =  \r\nbt-tracker-proxy-user=test\n' > "$conf"
+    out=$(bash /etc/cont-init.d/11-version "$conf" "$setting" 2>&1)
+    [[ $out == *"BT 取消选择即时清理: [启用]"* && $out == *"Tracker SOCKS5: [禁用]"* ]] || fail+=" implicit-boolean"
+
     rm -f "${missing}"
     out=$(SECRET=randomXYZ123 bash /etc/cont-init.d/11-version \
         "${LOG_DIR}/missing-aria2.conf" "${missing}" 2>&1)
