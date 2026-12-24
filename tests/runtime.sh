@@ -17,6 +17,7 @@ case "${CASE}" in
     rpc-tls-prepare) rpc_tls_prepare; exit ;;
     config-upgrade) config_upgrade; exit ;;
     identity) identity; exit ;;
+    core-proxy) core_proxy; exit ;;
 esac
 # 零配置场景直接使用模板默认值；其余场景明确准备自己的配置。
 if [ "${CASE}" != magnet ]; then
@@ -40,6 +41,7 @@ case "${CASE}" in
     repeat) repeat_task ;;
     pause-move|pause-disable|pause-resume) pause_task "${CASE}" ;;
     recycle|delete|recycle-failure|recycle-conflict) stop_task "${CASE}" ;;
+    core-selection) core_selection ;;
     peer-complete) peer_complete ;;
     repeat-active) repeat_active ;;
     recycle-active) recycle_active ;;

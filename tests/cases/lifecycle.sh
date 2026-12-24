@@ -368,3 +368,25 @@ stop_inactive() {
     consistently 5 '移除已完成记录不动文件' inactive_files_kept
     equal 1 "$(grep -c '文件删除成功' /config/logs/delete.log)" '只有活动任务触发删除'
 }
+
+# 有进度后取消一个确实尚未完成的文件，再重新勾选并验证所有文件内容。
+core_selection() {
+    local gid files index path keep params file
+    start_peer_seeder 128K
+    gid=$(add_torrent peer '{"file-allocation":"prealloc","no-file-allocation-limit":"0"}') || die '添加筛选任务失败'
+    eventually 30 '筛选前获得进度' has_progress "$gid"
+    files=$(rpc aria2.getFiles "[\"$gid\"]")
+    index=$(jq -er '[.result[] | select(.completedLength != .length)][0].index' <<< "$files")
+    path=$(jq -er --arg i "$index" '.result[] | select(.index == $i).path' <<< "$files")
+    assert '未完成文件已预分配' test -f "$path"
+    keep=$(jq -r --arg i "$index" '[.result[].index | select(. != $i)] | join(",")' <<< "$files")
+    params=$(jq -nc --arg gid "$gid" --arg keep "$keep" '[$gid,{"select-file":$keep}]')
+    rpc aria2.changeOption "$params" >/dev/null
+    eventually 10 '取消选择后立即清理' test ! -e "$path"
+    wait_status "$gid" active
+    rpc aria2.changeOption "[\"$gid\",{\"select-file\":\"1-4\"}]" >/dev/null
+    wait_status "$gid" complete
+    for file in "${PEER_FILES[@]}"; do
+        same_file "/tmp/seed/peer-task/$file" "/downloads/peer-task/$file"
+    done
+}

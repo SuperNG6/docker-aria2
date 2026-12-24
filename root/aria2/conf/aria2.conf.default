@@ -49,20 +49,27 @@ remote-time=true
 # 重试时同时会记录重试次数，所以也需要设置 --max-tries 这个选项
 max-file-not-found=5
 # 最大尝试次数，0表示无限，默认:5
-max-tries=0
+max-tries=10
 # 重试等待时间（秒）, 默认:0
 retry-wait=10
+# SuperNG6 核心：等待时间必须大于 0。unknown 还覆盖其他未单独处理的 HTTP 错误。
+retry-on-400=true
+retry-on-403=true
+retry-on-406=true
+retry-on-unknown=true
 # 使用 UTF-8 处理 Content-Disposition ，默认:false
 content-disposition-default-utf8=true
 # 最大同时下载任务数, 运行时可修改, 默认:5，路由建议值: 3
-max-concurrent-downloads=50
+max-concurrent-downloads=10
 # 同一服务器连接数, 添加时可指定, 默认:1
-max-connection-per-server=16
-# 最小文件分片大小, 添加时可指定, 取值范围1M -1024M, 默认:20M
-# 假定size=10M, 文件为20MiB 则使用两个来源下载; 文件为15MiB 则使用一个来源下载
-min-split-size=4M
+max-connection-per-server=32
+# 最小文件分片大小, 添加时可指定, 取值范围1K -1024M, 默认:20M
+# 假定 min-split-size=10M, 文件为20MiB 则使用两个来源下载; 文件为15MiB 则使用一个来源下载
+min-split-size=1M
+# 普通下载的分片长度，BT 沿用种子指定的大小
+piece-length=256K
 # 单个任务最大线程数, 添加时可指定, 默认:5，路由建议值: 5
-split=16
+split=32
 # 整体下载速度限制, 运行时可修改, 默认:0
 #max-overall-download-limit=0
 # 单个任务下载速度限制, 默认:0
@@ -143,13 +150,22 @@ bt-save-metadata=false
 # 加载已保存的元数据文件，默认:false
 bt-load-saved-metadata=true
 # 删除未选择文件，默认:false
-bt-remove-unselected-file=true
+bt-remove-unselected-file=false
+# 取消勾选时仅清理本任务新建的未完成文件。保留同级 .aria2.parts 供续传和做种。
+bt-remove-unselected-file-immediately=true
+
+# Tracker 专用 SOCKS5，填写容器可访问的地址后生效。Peer 仍直连。
+#bt-tracker-proxy=socks5://192.168.1.1:7890
+#bt-tracker-proxy-user=
+#bt-tracker-proxy-passwd=
+bt-tracker-proxy-remote-dns=true
+bt-tracker-proxy-udp=true
 # 保存上传的种子，默认:true
 #rpc-save-upload-metadata=false
 
 # 是否发送 Want-Digest HTTP 标头。默认：false (不发送)
 # 部分网站会把此标头作为特征来检测和屏蔽 Aria2
-#http-want-digest=false
+http-want-digest=false
 
 ## 执行额外命令 ##
 

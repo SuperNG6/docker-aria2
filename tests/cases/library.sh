@@ -349,7 +349,7 @@ t_startup_banner_contract() {
     missing="${LOG_DIR}/missing-setting.conf"
     secret='startup-secret-must-not-leak'
 
-    printf 'rpc-secure=true\n' > "${conf}"
+    printf 'rpc-secure=true\nbt-tracker-proxy=socks5://private.example:1234\nbt-tracker-proxy-passwd=hidden-test\n' > "${conf}"
     printf '%s\n' \
         'remove-task=recycle' \
         'move-task=dmof' \
@@ -366,6 +366,9 @@ t_startup_banner_contract() {
         SMD=false FA=trunc A2B=true CRA2B=false A2B_DISABLE_LOG=true \
         bash /etc/cont-init.d/11-version "${conf}" "${setting}" 2>&1)
 
+    [[ $out == *"Tracker SOCKS5: [启用]"* && $out == *"BT 取消选择即时清理: [禁用]"* ]] || fail+=" proxy"
+    [[ $out != *private.example* && $out != *hidden-test* ]] || fail+=" proxy-secret"
+    [[ $out == *"SuperNG6 核心: v"* ]] || fail+=" core"
     [[ "${out}" == *"RPC协议: HTTPS"* ]] || fail+=" rpc"
     [[ "${out}" == *"WebUI端口: 18080 [禁用]"* ]] || fail+=" webui"
     [[ "${out}" == *"完成任务自动移动: [按规则启用：根目录单文件不移动]"* ]] \
@@ -378,6 +381,7 @@ t_startup_banner_contract() {
     rm -f "${missing}"
     out=$(SECRET=randomXYZ123 bash /etc/cont-init.d/11-version \
         "${LOG_DIR}/missing-aria2.conf" "${missing}" 2>&1)
+    [[ $out == *"BT 取消选择即时清理: [启用]"* ]] || fail+=" immediate"
     [[ "${out}" == *"首次配置: 检测到配置文件缺失"* ]] \
         && [[ "${out}" == *"附加下载处理: 本次使用项目默认配置"* ]] \
         && [[ "${out}" != *"完成任务自动移动:"* ]] \

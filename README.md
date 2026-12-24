@@ -46,6 +46,35 @@ __当前的镜像或多或少都有以下几点不符合的我的需求__
 - 可选回收站、重复任务检测、磁力元数据种子备份与重命名、暂停后移动。
 - RPC、WebUI、BT/DHT 端口和磁盘缓存可配置，并支持自动更新 tracker。
 
+## SuperNG6 下载核心（dev）
+
+镜像使用 [SuperNG6/aria2](https://github.com/SuperNG6/aria2/releases/latest) 的 Linux 静态版。启动日志显示实际发布标签、架构、提交、BT 即时清理和 Tracker 代理状态。查看容器中 `/aria2/build-info.json` 可核对依赖版本及二进制 SHA-256。
+
+**升级不会覆盖已有配置。** 新安装使用下表的默认值。已有用户可对照 [aria2.conf.default](root/aria2/conf/aria2.conf.default) 修改 `/config/aria2.conf` 的对应行，重启容器后生效。修改分片大小前建议先完成已有的 HTTP 任务，以免旧控制文件与新分片长度不兼容。
+
+| 功能 | 新安装默认值 | 使用说明 |
+| --- | --- | --- |
+| BT 文件选择 | `bt-remove-unselected-file-immediately=true`，`bt-remove-unselected-file=false` | 在 AriaNg 中取消勾选多文件种子或已获取元数据的磁力任务中的文件，核心立即清理本次进程为该任务新建的未完成文件。已完成、预先存在或重启前创建的文件保留。重新勾选会补下缺失数据。 |
+| 并发 | `max-concurrent-downloads=10`，`split=32`，`max-connection-per-server=32` | 最多同时运行 10 个任务。单任务最多 32 路连接，实际连接数受文件大小和服务器 Range 支持影响。 |
+| 分片 | `min-split-size=1M`，`piece-length=256K` | 两项最低支持 1K。小分片会增加内存开销。BT 使用种子指定的分片长度。 |
+| HTTP 重试 | `max-tries=10`，`retry-wait=10`，四个 `retry-on-*` 开关均开启 | 400、403、406、429 等响应触发延迟重试，含首次请求最多尝试 10 次。若希望永久拒绝尽快失败，关闭对应开关并关闭 `retry-on-unknown`。 |
+| HTTP 请求头 | `http-want-digest=false` | 默认不主动发送 Want-Digest。 |
+
+**请保留与任务目录同级的 `<任务名>.aria2.parts/`。** 其中的共享分片用于续传、校验和做种。默认停止策略 `rmaria` 保留这些分片。移动、回收或删除任务时，脚本只处理与当前种子匹配的分片。目标重名或移动失败时，原分片会保留并记录警告。即时清理的文件保护范围仅限核心的取消勾选操作，用户开启的内容过滤和删除任务仍按 `setting.conf` 执行。
+
+### 仅代理 BT Tracker
+
+将下面的地址换成容器能访问的 SOCKS5 地址，加入 Compose 的 `environment` 后重建容器。也可以在 `/config/aria2.conf` 中配置 `bt-tracker-proxy`。需要认证时，在配置文件中同时设置 `bt-tracker-proxy-user` 和 `bt-tracker-proxy-passwd`，不要把凭据写入 URL。切换代理时同时核对原有凭据。
+
+```yaml
+environment:
+  - BT_TRACKER_PROXY=socks5://192.168.1.1:7890
+  - BT_TRACKER_PROXY_REMOTE_DNS=true
+  - BT_TRACKER_PROXY_UDP=true
+```
+
+未指定地址时默认直连。设置后 HTTP(S) 和 UDP Tracker 走专用代理，失败不会自动回退直连。UDP 需要代理支持 UDP ASSOCIATE。Peer 仍可看到你的出口 IP。DHT、PEX、普通下载及 `UT`、`RUT` 获取列表的 curl 请求不受此设置影响。已有任务不支持热切换代理，建议在添加任务前配置。
+
 ## 新版 AriaNg 功能
 
 镜像内置 [SuperNG6/AriaNg 增强版](https://github.com/SuperNG6/AriaNg)：
@@ -426,6 +455,9 @@ https://hub.docker.com/r/superng6/ariang
 | `-e WEBUI=true` | 启用WEBUI，设置为`false`则不启动AriaNg |
 | `-e WEBUI_PORT=8080` | WEBUI端口 |
 | `-e BTPORT=32516` | DHT和BT监听端口（TCP/UDP需同时映射）|
+| `BT_TRACKER_PROXY` | SOCKS5 地址。未设置时沿用配置文件，显式空值禁用。三个代理环境变量仅覆盖本次运行，不写回配置文件。 |
+| `BT_TRACKER_PROXY_REMOTE_DNS` | 默认 true，由代理解析 Tracker 域名。 |
+| `BT_TRACKER_PROXY_UDP` | 默认 true。设为 false 会让 UDP Tracker 直连。 |
 | `-e UT=true` |启动容器时更新trackers并写入配置文件|
 | `-e CTU=` |自定义trackers地址，多个地址用英文逗号分隔|
 | `-e RUT=true` |每天凌晨5点通过RPC更新trackers，无需重启Aria2|

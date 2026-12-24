@@ -16,6 +16,10 @@ services:
       - WEBUI=true
       - WEBUI_PORT=8080
       - BTPORT=32516
+      # 按需启用 Tracker 专用代理，用户名和密码写入 /config/aria2.conf
+      # - BT_TRACKER_PROXY=socks5://192.168.1.1:7890
+      # - BT_TRACKER_PROXY_REMOTE_DNS=true
+      # - BT_TRACKER_PROXY_UDP=true
       - UT=true
       - QUIET=true
       - SMD=true

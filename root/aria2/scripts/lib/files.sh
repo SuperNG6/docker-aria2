@@ -57,16 +57,42 @@ _IN_TARGET_DIR() {
     return 1
 }
 
+# 分片目录可能属于多个同名种子。仅处理本任务的普通文件，校验核心写入的文件头。
+# 主文件操作成功后再执行。遇到冲突或失败保留原分片，不能触发回收失败的删除退路。
+HANDLE_BT_PARTS() {
+    local dir="${SOURCE_PATH}.aria2.parts" dest=${1:-} file name header matched=false
+    [[ ${INFO_HASH:-} =~ ^[0-9a-f]{40}$ && -d $dir && ! -L $dir ]] || return 0
+    for file in "$dir/$INFO_HASH".*; do
+        [[ -f $file && ! -L $file && ${file##*.} =~ ^[1-9][0-9]*$ ]] || continue
+        name=${file##*/}
+        IFS= read -r -n 160 header < "$file" || continue
+        [[ $header =~ ^"aria2-parts/1 $name "[0-9]+" "[0-9]+" "[1-9][0-9]*$ ]] || continue
+        matched=true
+        if [[ -z $dest ]]; then
+            rm -f -- "$file" || echo "WARNING: 无法删除 BT 分片 $file" >&2
+        elif [[ ! -L $dest ]] && mkdir -p -- "$dest" &&
+            [[ ! -e $dest/$name && ! -L $dest/$name ]] && mv -nT -- "$file" "$dest/$name" && [[ ! -e $file ]]; then
+            continue
+        else
+            echo "WARNING: BT 分片保留在原路径 $file" >&2
+        fi
+    done
+    if $matched; then rmdir -- "$dir" 2>/dev/null || true; fi
+}
+
 REMOVE_SOURCE_PATH() {
     IS_TASK_SOURCE_PATH "${SOURCE_PATH:-}" || return 1
     rm -rf "${SOURCE_PATH}" || return 1
+    HANDLE_BT_PARTS
     PRUNE_EMPTY_PARENTS
 }
 
 MOVE_SOURCE_PATH() {
-    local target=$1
+    local target=$1 final=$1
     IS_TASK_SOURCE_PATH "${SOURCE_PATH:-}" || return 1
+    [[ ! -d $target ]] || final="$target/${SOURCE_PATH##*/}"
     mv -f "${SOURCE_PATH}" "${target}" || return 1
+    HANDLE_BT_PARTS "${final}.aria2.parts"
     PRUNE_EMPTY_PARENTS
 }
 

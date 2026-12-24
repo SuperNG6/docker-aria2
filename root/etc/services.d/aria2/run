@@ -13,6 +13,13 @@ ARGS=(
 
 [ -n "$SECRET" ] && ARGS+=(--rpc-secret="$SECRET")
 
+# 代理地址仅在本次运行覆盖配置，显式空串取消代理。认证信息只从配置文件读取。
+if [[ -v BT_TRACKER_PROXY ]]; then
+    ARGS+=(--bt-tracker-proxy="$BT_TRACKER_PROXY")
+fi
+[ -z "${BT_TRACKER_PROXY_REMOTE_DNS:-}" ] || ARGS+=(--bt-tracker-proxy-remote-dns="$BT_TRACKER_PROXY_REMOTE_DNS")
+[ -z "${BT_TRACKER_PROXY_UDP:-}" ] || ARGS+=(--bt-tracker-proxy-udp="$BT_TRACKER_PROXY_UDP")
+
 exec "${ARGS[@]}" \
     > /dev/stdout \
     2> /dev/stderr

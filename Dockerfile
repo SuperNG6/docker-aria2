@@ -14,11 +14,21 @@ RUN case "$(uname -m)" in \
          i386|i686)     ARCH=i386 ;; \
          *) echo "unsupported arch: $(uname -m)" >&2; exit 1 ;; \
        esac \
-    && curl -fsSL -o /tmp/aria2.tar.gz \
-       "https://github.com/SuperNG6/aria2/releases/latest/download/aria2-linux-${ARCH}.tar.gz" \
-    && tar -xzf /tmp/aria2.tar.gz -C /usr/local/bin ./aria2c \
-    && /usr/local/bin/aria2c --version \
-    && rm -f /tmp/aria2.tar.gz
+    && cd /tmp \
+    && URL=$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/SuperNG6/aria2/releases/latest) \
+    && TAG=${URL##*/} && test -n "$TAG" \
+    && BASE="https://github.com/SuperNG6/aria2/releases/download/$TAG" \
+    && FILE="aria2-linux-${ARCH}.tar.gz" \
+    && curl -fsSL -o "$FILE" "$BASE/$FILE" \
+    && curl -fsSL -o SHA256SUMS "$BASE/SHA256SUMS" \
+    && awk -v file="$FILE" '$2 == file { print $1 "  " file }' SHA256SUMS > core.sha256 \
+    && test -s core.sha256 && sha256sum -c core.sha256 \
+    && tar -xzf "$FILE" ./aria2c ./build-info.json \
+    && echo "$TAG" > core.version \
+    && ./aria2c --no-conf --help=#all > options \
+    && grep -q -- '--bt-remove-unselected-file-immediately' options \
+    && grep -q -- '--bt-tracker-proxy=' options \
+    && grep -q -- '--retry-on-unknown' options
 
 RUN LATEST_URL=$(curl -fsSL -o /dev/null -w '%{url_effective}' \
              https://github.com/SuperNG6/AriaNg/releases/latest) \
@@ -44,10 +54,12 @@ ENV A2B=${A2B_DEFAULT}
 COPY root/ /
 COPY --from=builder /tmp/index.html       /www/index.html
 COPY --from=builder /tmp/ariang.ver       /tmp/ariang.ver
-COPY --from=builder /usr/local/bin/aria2c /usr/local/bin/aria2c
+COPY --from=builder /tmp/aria2c /usr/local/bin/aria2c
+COPY --from=builder /tmp/core.version /tmp/build-info.json /aria2/
 
 # 公共依赖：curl/wget 由基础镜像提供，此处只补基础镜像没有的包
 RUN apk add --no-cache darkhttpd jq findutils \
+    && test -s /etc/ssl/certs/ca-certificates.crt \
     && chmod a+x /usr/local/bin/aria2c
 
 # a2b 变体：装额外包 + 拉 aria2b 二进制；standard 直接删空服务目录

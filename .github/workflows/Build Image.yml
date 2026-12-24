@@ -362,6 +362,13 @@ jobs:
           docker logs --tail 200 "${CONTAINER_NAME}" || true
           exit 1
 
+      - name: 核对 SuperNG6 核心发布信息和二进制
+        run: |
+          docker exec "${SMOKE_NAME}" test -s /aria2/core.version
+          docker exec "${SMOKE_NAME}" test -s /etc/ssl/certs/ca-certificates.crt
+          docker exec "${SMOKE_NAME}" jq -er '.aria2c_sha256 + "  /usr/local/bin/aria2c"' /aria2/build-info.json \
+            | docker exec -i "${SMOKE_NAME}" sha256sum -c -
+
       - name: 核对 s6-overlay 版本
         run: |
           if [[ "${{ matrix.s6 }}" == s6v3 ]]; then

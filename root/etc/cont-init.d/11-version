@@ -191,6 +191,23 @@ PRINT_SECURITY_WARNING() {
     fi
 }
 
+# 首次启动尚未生成配置。只读取需要展示的键，绝不执行配置中的内容。
+PRINT_CORE_INFO() {
+    local conf=$1 tag build proxy immediate
+    [ -r "$conf" ] || conf=/aria2/conf/aria2.conf.default
+    tag=$(cat /aria2/core.version 2>/dev/null)
+    build=$(jq -r '"\(.target) · \(.commit[0:8])"' /aria2/build-info.json 2>/dev/null)
+    printf '   SuperNG6 核心: %s (%s)\n' "${tag:-未知}" "${build:-未知}"
+    immediate=$(awk -F= '/^bt-remove-unselected-file-immediately=/{v=$2} END{sub(/\r$/, "", v); print v}' "$conf")
+    proxy=$(awk '/^bt-tracker-proxy=/{v=$0} END{sub(/\r$/, "", v); print v ~ /^bt-tracker-proxy=./ ? "true" : "false"}' "$conf")
+    if [[ -v BT_TRACKER_PROXY ]]; then
+        proxy=false
+        [ -z "$BT_TRACKER_PROXY" ] || proxy=true
+    fi
+    printf '   BT 取消选择即时清理: %s\n' "$(BOOL_STATUS "$immediate")"
+    printf '   Tracker SOCKS5: %s\n' "$(BOOL_STATUS "$proxy")"
+}
+
 PRINT_STARTUP_INFO() {
     local aria2_conf=${1:-/config/aria2.conf}
     local setting_conf=${2:-/config/setting.conf}
@@ -252,6 +269,7 @@ PRINT_STARTUP_INFO() {
     else
         printf '   附加下载处理: 本次使用项目默认配置\n'
     fi
+    PRINT_CORE_INFO "$aria2_conf"
     PRINT_ARIA2B_FEATURES
 
     printf '\n📚 帮助链接:\n'

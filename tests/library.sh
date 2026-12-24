@@ -25,6 +25,7 @@ hdr() { printf '%s\n' "$*"; }
 . "${TESTS}/cases/library.sh"
 . "${TESTS}/cases/boundaries.sh"
 case "${CASE}" in
+    parts) t_bt_parts ;;
     filter-rules) t_filter_rules ;;
     filter-guard) t_filter_eligibility_and_guard ;;
     paths) t_path_contracts; path_aliases ;;

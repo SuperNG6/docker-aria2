@@ -19,7 +19,7 @@
 
 Dockerfile 的全局构建参数 `S6_VERSION` 同时选择 builder 和最终镜像的基础镜像。两版共用 `ALPINE_VERSION`（默认 `3.25.1`），`s6v2` 使用 `superng6/alpine:${ALPINE_VERSION}`，`s6v3` 使用 `superng6/alpine:${ALPINE_VERSION}-s6v3`。v3 通过兼容层复用 `cont-init.d` 和 `services.d`。`./build.sh all all` 在本机构建两种版本的全部变体，`all` 仅供脚本展开。仓库没有固定基础镜像 digest，也未在 Dockerfile 中安装 `bash`、`curl`、`wget` 或 s6：构建与启动依赖基础镜像提供这些命令、`/init`、`with-contenv`、`s6-setuidgid`、`s6-svc` 和 `abc` 用户。脚本还调用 `chown`、`crond`、`crontab`、`realpath`、`stat`、`du`、`df`、`awk`、`sed`、`sort` 等工具；跨盘空间检查需要 `du -sb`、`df --output=avail -B1` 和 `stat -c %d` 的实现。Dockerfile 默认 `PUID=1026`、`PGID=100`；`40-config` 将 `/config`、`/www`、`/downloads` 递归授权给 `abc`。基础镜像的具体包版本和预设 UID/GID 不由本仓库锁定。
 
-builder 额外安装 `unzip`，从最新 release 下载 SuperNG6/aria2 静态 aria2c 和 AriaNg AllInOne。最终镜像额外安装 `darkhttpd`、`jq`、`findutils`。`VARIANT=a2b` 再增加 `iptables`、`iptables-legacy`、`ipset`、`nodejs` 和 aria2b；`standard` 删除 aria2b 服务目录。`A2B_DEFAULT` 与变体配套，供运行时默认开关使用。仓库的 compose 示例和 CI 为 a2b 提供 `NET_ADMIN`，并在可用时只读挂载 `/lib/modules`；a2b 启动脚本将 `/config/aria2.conf` 路径传给 aria2b。
+builder 额外安装 `unzip`，从最新 release 下载 SuperNG6/aria2 静态 aria2c 和 AriaNg AllInOne。核心从同一发布标签下载目标压缩包与 SHA256SUMS，校验通过后检查即时清理、Tracker 代理及增强重试选项。镜像保留 `/aria2/core.version` 和 `/aria2/build-info.json`，CI 核对可执行文件摘要及 CA 证书。最终镜像额外安装 `darkhttpd`、`jq`、`findutils`。`VARIANT=a2b` 再增加 `iptables`、`iptables-legacy`、`ipset`、`nodejs` 和 aria2b；`standard` 删除 aria2b 服务目录。`A2B_DEFAULT` 与变体配套，供运行时默认开关使用。仓库的 compose 示例和 CI 为 a2b 提供 `NET_ADMIN`，并在可用时只读挂载 `/lib/modules`；a2b 启动脚本将 `/config/aria2.conf` 路径传给 aria2b。
 
 builder 在目标架构环境运行，按 `uname -m` 选择资产：`x86_64 → amd64`、`aarch64 → arm64`、`armv7l → armv7`、`i386/i686 → i386`；未知架构构建失败。本地使用 `./build.sh [standard|a2b|all]` 同时设置 `VARIANT` 与 `A2B_DEFAULT`。默认 `--no-cache`，使最新上游 release 在重建时重新下载。
 
@@ -51,6 +51,8 @@ services.d  由 s6 监管 aria2c、webui、aria2b
 
 `setting.conf` 的七个 key 为 `remove-task=rmaria`、`move-task=false`、`content-filter=false`、`delete-empty-dir=true`、`handle-torrent=backup-rename`、`remove-repeat-task=true`、`move-paused-task=false`；对应共享变量依次为 `RMTASK`、`MOVE`、`CF`、`DET`、`TOR`、`RRT`、`MPT`。缺 key 使用默认值，这些选项不接受环境变量首次写入。`FA` 仅接受 `falloc`、`trunc`、`prealloc`、`none`，其他值回退 `falloc`。`SECRET`、`CACHE`、`QUIET` 由 aria2c 命令行传入。
 
+`11-version` 从已有 aria2.conf 或首次安装模板读取即时清理和代理开关，代理地址仅显示启用状态。服务入口将 `BT_TRACKER_PROXY`、`BT_TRACKER_PROXY_REMOTE_DNS`、`BT_TRACKER_PROXY_UDP` 作为命令行覆盖传给 aria2c，不改配置文件。地址显式为空时停用专用代理，布尔值为空时继承配置。用户名与密码保留在配置文件内。默认值及升级方法见 [README](../README.md#superng6-下载核心dev)。
+
 ## 5. 下载事件处理
 
 `start.sh`、`pause.sh`、`stop.sh`、`completed.sh` 均加载 [`lib/event.sh`](../root/aria2/scripts/lib/event.sh)。aria2 传入 GID、文件数和第一个文件路径；事件初始化依次执行 **公共路径 → completed/recycle 目标 → [`lib/rpc.sh`](../root/aria2/scripts/lib/rpc.sh) 查询任务 → 计算源与目标路径**。目标目录必须先于路径计算确定。库以 `${BASH_SOURCE[0]}` 找到自身；事件辅助函数以返回码和 stderr 报错，由入口决定是否退出。
@@ -67,6 +69,10 @@ RPC 统一经 [`lib/rpc.sh`](../root/aria2/scripts/lib/rpc.sh) 的 `RPC_CALL` �
 | `completed.sh` | `MOVE_FILE` 后台处理大文件移动，种子操作在前台；等待 BT 做种结束后的 complete 事件。 |
 
 [`lib/files.sh`](../root/aria2/scripts/lib/files.sh) 在 `MOVE=false` 或 `dmof` 跳过移动时只清理 `.aria2`；任务源路径本就位于 completed（或停止时位于 recycle）内时视为已就位，不再嵌套移动；真正移动时先执行 `CLEAN_UP`，再仅对跨文件系统移动比较源大小与目标可用空间。目标目录无法创建、空间不足或主移动失败时尝试 `/downloads/move-failed`。回收站内已有同名条目时，以 `<名称>.<时间戳>` 入站，不覆盖也不视为失败；其他原因的回收站移动失败转永久删除。完成后移动的 `mv -f` 可能覆盖同名文件，遇到同名非空目录则可能失败。过滤仅在任务源路径内实际存在多个文件、且进入移动清理流程时运行，暂停 hook 强制移动时也会运行：[`lib/filter.sh`](../root/aria2/scripts/lib/filter.sh) 用同一规则预览与删除，NUL 分隔并去重；全部文件将被匹配时跳过本次过滤和空目录清理。`min-size` 沿用 find 单位写法，但先换算为字节再以 `-size -Nc` 比较，避免 find 按单位向上取整而漏删；无法识别的值只忽略该规则并记日志。种子处理位于 [`lib/torrent.sh`](../root/aria2/scripts/lib/torrent.sh)，仅在推算出的 `.torrent` 存在时按 `TOR` 执行。
+
+### 5.1 BT 共享分片
+
+`select-file` 变更由核心处理。活动任务内部重启可再次触发 start，未主动暂停时不依赖 pause hook。不要在 `RM_ARIA2` 中删除共享分片。只有主文件移动或删除成功后，`HANDLE_BT_PARTS` 才检查同级 `<源路径>.aria2.parts/` 中的普通文件，校验 RPC infoHash、正整数索引及匹配的 `aria2-parts/1` 头。跳过软链接、其他任务和未知格式。移动使用最终名称（含回收重名后缀），分片冲突不覆盖。分片移动失败记录警告并保留源，不把已成功的回收转成永久删除。只在处理过匹配项后尝试移除空目录。
 
 ## 6. Tracker 与 cron
 
@@ -109,7 +115,7 @@ bash tests/run.sh superng6/aria2:a2b-latest-s6v3 a2b
 | 回收站移动因目标不可写等原因真正失败时转永久删除 | 接受的退路，由 `recycle-failure` 场景固定。重名不属于失败，见 §5。 |
 | 完成后移动用 `mv -f`，同名文件会被覆盖；过滤只在移动流程中执行；RRT 遇历史同名目录会误判；MPT 会破坏原路径续传 | 已在 PRD §4 和入口脚本注释中说明，均可用开关规避。 |
 | 经 RPC 上传的种子以 `<sha1>.torrent` 留在下载目录，不被种子策略处理 | aria2 以整个种子文件的 SHA-1 命名，无法由 infoHash 推算；`setting.conf` 注释已说明。 |
-| aria2c、AriaNg、aria2b 构建时取最新 release，无校验和；基础镜像不固定 digest | 有意跟随上游最新版，见 §2。 |
+| 三者构建时取最新 release，aria2c 校验 SHA-256，AriaNg 和 aria2b 未校验；基础镜像不固定 digest | 有意跟随上游最新版，见 §2。 |
 
 ### 8.2 评估后认定无实际影响
 

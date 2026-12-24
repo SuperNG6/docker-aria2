@@ -64,3 +64,27 @@ crlf_settings() {
     assert '保留 CRLF 中的用户值' grep -Fxq move-task=true /config/setting.conf
     if grep -q $'\r' /config/setting.conf; then die '合并后的配置不应残留 CR'; fi
 }
+
+t_bt_parts() {
+    local SOURCE_PATH="$TEST_ROOT/movie" DOWNLOAD_DIR="$TEST_ROOT" INFO_HASH=0123456789abcdef0123456789abcdef01234567
+    local dir="$SOURCE_PATH.aria2.parts" target="$TEST_ROOT/target" part="$INFO_HASH.2"
+    assert '建立分片夹具' mkdir -p "$SOURCE_PATH" "$target" "$dir"
+    printf 'aria2-parts/1 %s 0 8192 16384\nDATA' "$part" > "$dir/$part"
+    printf '用户文件' > "$dir/$INFO_HASH.3"
+    ln -s "$dir/$INFO_HASH.3" "$dir/$INFO_HASH.4"
+    printf '其他任务' > "$dir/other"
+    assert '移动任务和分片' MOVE_SOURCE_PATH "$target"
+    absent "$dir/$part"
+    assert '忽略非核心文件' test -f "$dir/$INFO_HASH.3"
+    assert '忽略软链接' test -L "$dir/$INFO_HASH.4"
+    assert '保留其他任务' test -f "$dir/other"
+    SOURCE_PATH="$target/movie"
+    assert '有效分片随任务移动' test -f "$SOURCE_PATH.aria2.parts/$part"
+    assert '重名目标夹具' mkdir -p "$TEST_ROOT/conflict.aria2.parts"
+    printf 'OLD' > "$TEST_ROOT/conflict.aria2.parts/$part"
+    HANDLE_BT_PARTS "$TEST_ROOT/conflict.aria2.parts"
+    equal OLD "$(cat "$TEST_ROOT/conflict.aria2.parts/$part")" '重名不覆盖'
+    assert '冲突保留源分片' test -f "$SOURCE_PATH.aria2.parts/$part"
+    assert '删除任务' REMOVE_SOURCE_PATH
+    absent "$SOURCE_PATH.aria2.parts"
+}

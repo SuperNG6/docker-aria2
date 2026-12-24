@@ -7,6 +7,17 @@ identity() {
     assert '下载目录可写' test -w /downloads
     assert '默认文件预分配' grep -Fxq file-allocation=falloc /config/aria2.conf
     assert '保存磁力元数据' grep -Fxq bt-save-metadata=true /config/aria2.conf
+    local opts
+    opts=$(rpc aria2.getGlobalOption)
+    assert '增强核心配置经 RPC 生效' jq -e '.result |
+        ."bt-remove-unselected-file-immediately" == "true" and ."bt-remove-unselected-file" == "false" and
+        ."min-split-size" == "1048576" and ."piece-length" == "262144" and
+        ."max-concurrent-downloads" == "10" and ."retry-wait" == "10" and
+        ."max-connection-per-server" == "32" and .split == "32" and ."max-tries" == "10" and
+        ."retry-on-400" == "true" and ."retry-on-403" == "true" and
+        ."retry-on-406" == "true" and ."retry-on-unknown" == "true" and
+        ."bt-tracker-proxy-remote-dns" == "true" and ."bt-tracker-proxy-udp" == "true"' <<< "$opts"
+    equal "$(jq -r .aria2c_sha256 /aria2/build-info.json)" "$(sha256sum /usr/local/bin/aria2c | cut -d' ' -f1)" '核心来源'
     local event script
     for event in start pause stop complete; do
         script=${event}
@@ -14,11 +25,22 @@ identity() {
         assert "注册 ${event} hook" grep -Fxq "on-download-${event}=/aria2/scripts/${script}.sh" /config/aria2.conf
     done
 }
+core_proxy() {
+    local opts
+    opts=$(rpc aria2.getGlobalOption)
+    assert '服务接收代理覆盖' jq -e '.result |
+        ."bt-tracker-proxy" == "socks5://127.0.0.1:17890" and
+        ."bt-tracker-proxy-remote-dns" == "false" and ."bt-tracker-proxy-udp" == "false"' <<< "$opts"
+    if grep -q '^bt-tracker-proxy=' /config/aria2.conf; then die '环境变量不应写回代理'; fi
+}
 config_upgrade_prepare() {
+    sed -i 's/^bt-remove-unselected-file-immediately=true$/bt-remove-unselected-file-immediately=false/;s/^max-tries=10$/max-tries=0/' /config/aria2.conf
     printf 'remove-task=recycle\nmove-task=dmof\n' > /config/setting.conf
     printf '\n# retained-by-upgrade-test\n' >> /config/aria2.conf
 }
 config_upgrade() {
+    assert '保留旧重试策略' grep -Fxq max-tries=0 /config/aria2.conf
+    assert '保留用户即时清理开关' grep -Fxq bt-remove-unselected-file-immediately=false /config/aria2.conf
     # 每一条断言独立失败，不让后面的键存在检查掩盖用户值丢失。
     assert '保留用户回收设置' grep -Fxq remove-task=recycle /config/setting.conf
     assert '保留用户移动设置' grep -Fxq move-task=dmof /config/setting.conf
