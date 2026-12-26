@@ -1,6 +1,6 @@
 # docker-aria2 产品需求文档（现状）
 
-> 本文从当前代码与测试倒推已实现的产品行为，不表示待开发计划。实现细节与修改约束见 [开发 Spec](DEVELOPMENT_SPEC.md)，部署参数见 [README](../README.md)。
+> 本文从当前代码与测试倒推已实现的产品行为，不表示待开发计划。实现细节与修改约束见 [开发 Spec](DEVELOPMENT_SPEC.md)，部署参数见[配置指南](configuration.md#环境变量)。
 
 ## 1. 产品定位与使用场景
 

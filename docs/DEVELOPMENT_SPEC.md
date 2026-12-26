@@ -51,7 +51,7 @@ services.d  由 s6 监管 aria2c、webui、aria2b
 
 `setting.conf` 的七个 key 为 `remove-task=rmaria`、`move-task=false`、`content-filter=false`、`delete-empty-dir=true`、`handle-torrent=backup-rename`、`remove-repeat-task=true`、`move-paused-task=false`；对应共享变量依次为 `RMTASK`、`MOVE`、`CF`、`DET`、`TOR`、`RRT`、`MPT`。缺 key 使用默认值，这些选项不接受环境变量首次写入。`FA` 仅接受 `falloc`、`trunc`、`prealloc`、`none`，其他值回退 `falloc`。`SECRET`、`CACHE`、`QUIET` 由 aria2c 命令行传入。
 
-`11-version` 从已有 aria2.conf 或首次安装模板读取即时清理和代理开关，代理地址仅显示启用状态。两个开关读取时忽略键值两端空白，重复项取最后一条，布尔键省略值视为启用。服务入口将 `BT_TRACKER_PROXY`、`BT_TRACKER_PROXY_REMOTE_DNS`、`BT_TRACKER_PROXY_UDP` 作为命令行覆盖传给 aria2c，不改配置文件。地址显式为空时停用专用代理，布尔值为空时继承配置。用户名与密码保留在配置文件内。默认值及升级方法见 [README](../README.md#superng6-下载核心dev)。
+`11-version` 从已有 aria2.conf 或首次安装模板读取即时清理和代理开关，代理地址仅显示启用状态。两个开关读取时忽略键值两端空白，重复项取最后一条，布尔键省略值视为启用。服务入口将 `BT_TRACKER_PROXY`、`BT_TRACKER_PROXY_REMOTE_DNS`、`BT_TRACKER_PROXY_UDP` 作为命令行覆盖传给 aria2c，不改配置文件。地址显式为空时停用专用代理，布尔值为空时继承配置。用户名与密码保留在配置文件内。默认值及升级方法见 [下载核心](configuration.md#下载核心)。
 
 ## 5. 下载事件处理
 
@@ -84,7 +84,7 @@ RPC 统一经 [`lib/rpc.sh`](../root/aria2/scripts/lib/rpc.sh) 的 `RPC_CALL` �
 
 [`tests/lint.sh`](../tests/lint.sh) 运行 `bash -n`、ShellCheck、测试工具自检和 `git diff --check`。[`tests/run.sh`](../tests/run.sh) 为每个场景建独立容器与匿名卷并行执行，以 `abc` 运行库或生命周期测试；需要重启的场景复用同一卷。真实生命周期测试通过 aria2 RPC、正式 hook 和本地固定夹具验证结果，不直接 source 生产库或手写其全局变量；异步结果使用有上限的条件轮询。[`tests/mutate.sh`](../tests/mutate.sh) 在专用容器注入故障以验证关键断言。场景清单见 [测试说明](../tests/README.md)。
 
-[构建工作流](../.github/workflows/Build%20Image.yml) 仅允许从 `master` 手动发布，同一时间只执行一轮发布。两种 s6 版本 × `standard`、`a2b` 两种变体 × `linux/amd64`、`linux/arm/v7`、`linux/arm64` 三种平台，共 12 种组合。单架构镜像先按 digest 推送，按版本、变体和平台隔离 artifact，再做服务连通和版本检查；amd64 额外运行完整行为测试，a2b 完整就绪也只在 amd64 验证。全部通过后，按版本和变体分别合并三个架构的 manifest，向 Docker Hub 和 GHCR 发布[四组标签](../README.md#镜像标签与架构)，同一轮使用统一的 UTC 日期。[Shell Lint 工作流](../.github/workflows/Shell%20Lint.yml) 对相关 PR/push 运行 ShellCheck 与 actionlint。
+[构建工作流](../.github/workflows/Build%20Image.yml) 仅允许从 `dev` 手动发布开发版，同一时间只执行一轮发布。两种 s6 版本 × `standard`、`a2b` 两种变体 × `linux/amd64`、`linux/arm/v7`、`linux/arm64` 三种平台，共 12 种组合。单架构镜像先按 digest 推送，按版本、变体和平台隔离 artifact，再做服务连通和版本检查；amd64 额外运行完整行为测试，a2b 完整就绪也只在 amd64 验证。全部通过后，按版本和变体分别合并三个架构的 manifest，向 Docker Hub 和 GHCR 发布[四组开发版标签](configuration.md#镜像与升级)。[Shell Lint 工作流](../.github/workflows/Shell%20Lint.yml) 对相关 PR/push 运行 ShellCheck 与 actionlint。
 
 ```bash
 bash tests/lint.sh
