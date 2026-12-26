@@ -33,11 +33,23 @@ bt_completion() {
             setting content-filter true
             printf 'exclude-file=txt\nkeyword-file=keep\n' > /config/文件过滤.conf
             mkdir /downloads/fixture-task/empty ;;
-        selected)
+        selected|parts-no-move)
+            if [ "$mode" = parts-no-move ]; then setting move-task false; fi
+            local hash dir=/downloads/fixture-task.aria2.parts
+            hash=$(torrent_hash multi) || die '读取种子哈希失败'
+            [[ $hash =~ ^[0-9a-f]{40}$ ]] || die '种子哈希无效'
+            assert '创建共享分片目录' mkdir "$dir"
+            printf 'aria2-parts/1 %s.2 5 7 16384\nREMOVE\n' "$hash" > "$dir/$hash.2" || die '写入分片失败'
             options='{"check-integrity":"true","select-file":"1"}' ;;
     esac
     gid=$(add_torrent multi "${options}") || die 'BT 添加失败'
     wait_status "${gid}" complete
+    if [ "$mode" = parts-no-move ]; then
+        eventually 15 '关闭移动仍清理分片' test ! -e /downloads/fixture-task.aria2.parts
+        same_file "${TESTS}/fixtures/keep.mp4" /downloads/fixture-task/keep.mp4
+        absent /downloads/completed/fixture-task
+        return
+    fi
     eventually 15 'BT 完成移动' test -f /downloads/completed/fixture-task/keep.mp4
     same_file "${TESTS}/fixtures/keep.mp4" /downloads/completed/fixture-task/keep.mp4
     absent /downloads/fixture-task
@@ -51,8 +63,8 @@ bt_completion() {
             assert '保护时不清理空目录' test -d /downloads/completed/fixture-task/empty
             assert '记录整次过滤跳过' grep -Fq '会删除当前任务全部文件' /config/logs/文件过滤日志.log ;;
         selected)
-            # 未选中文件的原生处理归 aria2；只验证本项目仍正确定位并移动选中内容。
-            : ;;
+            absent /downloads/fixture-task.aria2.parts
+            absent /downloads/completed/fixture-task.aria2.parts ;;
     esac
 }
 single_bt() {

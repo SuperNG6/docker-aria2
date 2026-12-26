@@ -58,7 +58,7 @@ _IN_TARGET_DIR() {
 }
 
 # 分片目录可能属于多个同名种子。仅处理本任务的普通文件，校验核心写入的文件头。
-# 主文件操作成功后再执行。遇到冲突或失败保留原分片，不能触发回收失败的删除退路。
+# 完成事件直接清理，回收和删除则等主文件操作成功。遇到冲突或失败保留原分片，不能触发回收失败的删除退路。
 HANDLE_BT_PARTS() {
     local dir="${SOURCE_PATH}.aria2.parts" dest=${1:-} file name header matched=false
     [[ ${INFO_HASH:-} =~ ^[0-9a-f]{40}$ && -d $dir && ! -L $dir ]] || return 0
@@ -92,7 +92,10 @@ MOVE_SOURCE_PATH() {
     IS_TASK_SOURCE_PATH "${SOURCE_PATH:-}" || return 1
     [[ ! -d $target ]] || final="$target/${SOURCE_PATH##*/}"
     mv -f "${SOURCE_PATH}" "${target}" || return 1
-    HANDLE_BT_PARTS "${final}.aria2.parts"
+    # 只有回收时才搬运分片，避免把清理失败的分片带入完成目录。
+    if [[ ${2:-} == recycle ]]; then
+        HANDLE_BT_PARTS "${final}.aria2.parts"
+    fi
     PRUNE_EMPTY_PARENTS
 }
 
@@ -267,7 +270,7 @@ MOVE_RECYCLE() {
     mkdir -p "${TARGET_PATH}"
     local destination
     destination=$(_RECYCLE_DESTINATION)
-    if MOVE_SOURCE_PATH "${destination}"; then
+    if MOVE_SOURCE_PATH "${destination}" recycle; then
         echo -e "$(DATE_TIME) ${INFO} 已移至回收站: ${LIGHT_GREEN_FONT_PREFIX}${SOURCE_PATH}${FONT_COLOR_SUFFIX} -> ${LIGHT_GREEN_FONT_PREFIX}${destination}${FONT_COLOR_SUFFIX}"
         log_line "${RECYCLE_LOG}" INFO "成功移动文件到回收站: ${SOURCE_PATH} -> ${destination}"
         return

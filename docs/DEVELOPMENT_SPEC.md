@@ -72,7 +72,7 @@ RPC 统一经 [`lib/rpc.sh`](../root/aria2/scripts/lib/rpc.sh) 的 `RPC_CALL` �
 
 ### 5.1 BT 共享分片
 
-`select-file` 变更由核心处理。活动任务内部重启可再次触发 start，未主动暂停时不依赖 pause hook。不要在 `RM_ARIA2` 中删除共享分片。只有主文件移动或删除成功后，`HANDLE_BT_PARTS` 才检查同级 `<源路径>.aria2.parts/` 中的普通文件，校验 RPC infoHash、正整数索引及匹配的 `aria2-parts/1` 头。跳过软链接、其他任务和未知格式。移动使用最终名称（含回收重名后缀），分片冲突不覆盖。分片移动失败记录警告并保留源，不把已成功的回收转成永久删除。只在处理过匹配项后尝试移除空目录。
+`select-file` 变更由核心处理。活动任务内部重启可再次触发 start，未主动暂停时不依赖 pause hook。不要在 `RM_ARIA2` 中删除共享分片。`completed.sh` 在做种结束后、调用 `MOVE_FILE` 前清理本任务分片，不受移动开关影响。暂停移动不清理分片。回收或删除则在主文件操作成功后处理分片。`HANDLE_BT_PARTS` 检查同级 `<源路径>.aria2.parts/` 中的普通文件，校验 RPC infoHash、正整数索引及匹配的 `aria2-parts/1` 头。跳过软链接、其他任务和未知格式。移动使用最终名称（含回收重名后缀），分片冲突不覆盖。分片移动失败记录警告并保留源，不把已成功的回收转成永久删除。只在处理过匹配项后尝试移除空目录。
 
 ## 6. Tracker 与 cron
 

@@ -19,5 +19,9 @@
 
 INIT_EVENT completed "$@"  # 初始化路径、RPC 信息（目标目录：completed）
 GUARD_EVENT                 # 磁力/无效任务跳过；路径错误退出
-MOVE_FILE &                 # 后台化大文件搬运，不阻塞 aria2 主线程
+# 做种结束后先清理本任务的共享分片，即使关闭移动也执行。暂停事件不走这里。
+{
+    HANDLE_BT_PARTS
+    MOVE_FILE
+} &
 CHECK_TORRENT               # 同步处理种子文件（按 TOR 配置）

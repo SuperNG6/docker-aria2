@@ -35,7 +35,7 @@ case "${CASE}" in
     http-nested) http_nested ;;
     complex-bt) complex_bt ;;
     magnet) magnet_default ;;
-    filter-partial|filter-all|selected) bt_completion "${CASE}" ;;
+    filter-partial|filter-all|selected|parts-no-move) bt_completion "${CASE}" ;;
     single-bt) single_bt ;;
     cross-device|move-failure) move_storage "${CASE}" ;;
     repeat) repeat_task ;;
