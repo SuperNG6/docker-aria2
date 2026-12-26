@@ -77,8 +77,24 @@ _filter_rule() {
     if [ "${action}" = "preview" ]; then
         find "${SOURCE_PATH}" -type f "$@" -print0
     else
-        find "${SOURCE_PATH}" -type f "$@" -print0 | xargs -0 rm -vf | tee -a "${CF_LOG}"
+        _delete_filtered 文件过滤 -type f "$@"
     fi
+}
+
+# GNU find 对每个匹配项直接返回删除结果，NUL 分隔可保留文件名中的换行。
+# -delete 对目录只执行 rmdir，即便有新文件写入也不会递归删除。
+_delete_filtered() {
+    local category=$1 result path
+    shift
+    find "${SOURCE_PATH}" -depth "$@" \
+        \( -delete -printf 'INFO\0%p\0' -o -printf 'ERROR\0%p\0' \) |
+        while IFS= read -r -d '' result && IFS= read -r -d '' path; do
+            if [[ $result == INFO ]]; then
+                log_line INFO "$category" "已过滤删除: $path"
+            else
+                log_line ERROR "$category" "过滤删除失败: $path"
+            fi
+        done
 }
 
 # 所有规则集中在这里，确保预判和实际删除使用完全相同的匹配条件。
@@ -105,8 +121,7 @@ DELETE_EXCLUDE_FILE() {
     MIN_SIZE_BYTES=""
     if [ -n "${MIN_SIZE}" ] && ! MIN_SIZE_BYTES=$(_MIN_SIZE_BYTES "${MIN_SIZE}"); then
         MIN_SIZE_BYTES=""
-        echo -e "$(DATE_TIME) ${WARNING} 无法识别 min-size=${YELLOW_FONT_PREFIX}${MIN_SIZE}${FONT_COLOR_SUFFIX}，已忽略该规则。" >&2
-        log_line "${CF_LOG}" WARNING "无法识别 min-size=${MIN_SIZE}，已忽略该规则: ${SOURCE_PATH}"
+        log_line WARNING 过滤规则 "无法识别 min-size=${MIN_SIZE}，已忽略该规则: ${SOURCE_PATH}"
     fi
     # 任一规则非空即进入删除流程（拼接判定比 6 个独立 -n 更紧凑）
     [ -n "${MIN_SIZE_BYTES}${INCLUDE_FILE}${EXCLUDE_FILE}${KEYWORD_FILE}${EXCLUDE_FILE_REGEX}${INCLUDE_FILE_REGEX}" ] || return
@@ -114,7 +129,7 @@ DELETE_EXCLUDE_FILE() {
     # 先汇总所有规则将删除的路径。只有确认至少会保留一个文件，才真正执行删除。
     FILTER_DELETE_BLOCKED=true
     if ! candidate_file=$(mktemp); then
-        echo -e "$(DATE_TIME) ${WARNING} 无法预检过滤结果，已跳过本次文件过滤。" >&2
+        log_line WARNING 过滤保护 "无法预检过滤结果，已跳过本次文件过滤: $SOURCE_PATH"
         return
     fi
     _run_filter_rules preview > "${candidate_file}"
@@ -123,13 +138,12 @@ DELETE_EXCLUDE_FILE() {
     rm -f "${candidate_file}"
 
     if [ "${candidate_num}" -ge "${REAL_FILE_NUM}" ]; then
-        echo -e "$(DATE_TIME) ${WARNING} 检测到过滤规则会删除当前任务全部文件，已跳过本次文件过滤。" >&2
-        log_line "${CF_LOG}" WARNING "过滤规则会删除当前任务全部文件，已跳过本次文件过滤: ${SOURCE_PATH}"
+        log_line WARNING 过滤保护 "过滤规则会删除当前任务全部文件，已跳过本次文件过滤: ${SOURCE_PATH}"
         return
     fi
 
     FILTER_DELETE_BLOCKED=false
-    echo -e "$(DATE_TIME) ${INFO} 删除不需要的文件..."
+    log_line INFO 过滤准备 "删除不需要的文件..."
     _run_filter_rules delete
 }
 
@@ -137,8 +151,8 @@ DELETE_EXCLUDE_FILE() {
 DELETE_EMPTY_DIR() {
     if [ "${FILTER_DELETE_BLOCKED:-false}" != "true" ] \
         && [ "${DET}" = "true" ] && IS_TASK_SOURCE_PATH "${SOURCE_PATH}"; then
-        echo -e "$(DATE_TIME) ${INFO} 删除任务中空的文件夹 ..."
+        log_line INFO 过滤准备 "删除任务中空的文件夹 ..."
         # -depth 确保先处理深层目录，避免父目录未空时报错
-        find "${SOURCE_PATH}" -depth -type d -empty -exec rm -vrf {} \;
+        _delete_filtered 空目录清理 -type d -empty
     fi
 }

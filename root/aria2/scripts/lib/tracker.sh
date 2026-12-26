@@ -6,7 +6,7 @@
 # aria2.conf 路径仅 file 模式使用，默认 /config/aria2.conf
 
 _D="$(dirname "${BASH_SOURCE[0]}")"
-. "${_D}/log.sh"  # 颜色变量和 DATE_TIME
+. "${_D}/log.sh"  # 统一日志
 . "${_D}/rpc.sh"  # RPC_CALL
 
 # 每次请求最多 3 秒。只使用成功请求的完整响应，避免重试混入上次的部分内容。
@@ -39,13 +39,13 @@ GET_TRACKERS() {
     local -a urls
     TRACKER=''
     if [[ -z "${CTU}" ]]; then
-        echo && echo -e "$(DATE_TIME) ${INFO} 获取 BT trackers..."
+        log_line INFO Tracker "获取 BT trackers..."
         entries=$(
             _download_trackers https://cdn.jsdelivr.net/gh/XIU2/TrackersListCollection@master/all_aria2.txt ||
             _download_trackers https://cf.trackerslist.com/all_aria2.txt
         )
     else
-        echo && echo -e "$(DATE_TIME) ${INFO} 从自定义地址获取 BT trackers: ${CTU}"
+        log_line INFO Tracker "从自定义地址获取 BT trackers: ${CTU}"
         IFS=',' read -r -a urls <<< "${CTU}"
         for url in "${urls[@]}"; do
             # 保留自定义地址列表允许在逗号周围加空白的用法。
@@ -58,7 +58,7 @@ GET_TRACKERS() {
         entries=$(printf '%s' "$entries" | sort -u)
     fi
     if [[ -z "$entries" ]]; then
-        echo -e "$(DATE_TIME) ${ERROR} 无法获取 trackers，网络故障或链接无效" >&2
+        log_line ERROR Tracker "无法获取 trackers，网络故障或链接无效"
         return 1
     fi
     TRACKER=$(printf '%s\n' "$entries" | paste -sd , -)
@@ -66,18 +66,14 @@ GET_TRACKERS() {
 
 # 将获取到的 tracker 列表打印到终端（用于日志确认）
 ECHO_TRACKERS() {
-    echo -e "
---------------------[BitTorrent Trackers]--------------------
-${TRACKER}
---------------------[BitTorrent Trackers]--------------------
-"
+    log_line INFO Tracker "$TRACKER"
 }
 
 # 把 tracker 列表写入 aria2.conf 的 bt-tracker 行
 _update_file() {
     local conf=$1 escaped_tracker
     if [ ! -f "${conf}" ]; then
-        echo -e "$(DATE_TIME) ${ERROR} '${conf}' 不存在" >&2
+        log_line ERROR Tracker "'${conf}' 不存在"
         return 1
     fi
     # 若 bt-tracker= 行尚不存在，先追加空行，确保 sed 能匹配；
@@ -89,7 +85,7 @@ _update_file() {
     # sed replacement 中的 \、& 和分隔符 @ 都有特殊含义，写入配置前必须转义
     escaped_tracker=$(printf '%s' "${TRACKER}" | sed -e 's/[\\&@]/\\&/g')
     sed -i "s@^\(bt-tracker=\).*@\1${escaped_tracker}@" "${conf}" && \
-        echo -e "$(DATE_TIME) ${INFO} 成功添加 BT trackers 到 Aria2 配置文件中!"
+        log_line INFO Tracker "成功添加 BT trackers 到 Aria2 配置文件中!"
 }
 
 # 通过 RPC 调用 aria2.changeGlobalOption 动态更新 tracker
@@ -98,9 +94,9 @@ _update_rpc() {
     local result
     result=$(RPC_CALL aria2.changeGlobalOption "$(jq -nc --arg tracker "${TRACKER}" '[{"bt-tracker": $tracker}]')")
     if echo "${result}" | jq -e '.result == "OK"' >/dev/null 2>&1; then
-        echo -e "$(DATE_TIME) ${INFO} BT trackers 更新成功!"
+        log_line INFO Tracker "BT trackers 更新成功!"
     else
-        echo -e "$(DATE_TIME) ${ERROR} 网络故障或 Aria2 RPC 接口错误!" >&2
+        log_line ERROR Tracker "网络故障或 Aria2 RPC 接口错误!"
         return 1
     fi
 }
@@ -113,7 +109,7 @@ main() {
         file) _update_file "${2:-/config/aria2.conf}" ;;
         rpc)  _update_rpc ;;
         *)
-            echo -e "$(DATE_TIME) ${ERROR} 未知模式: ${1}（应为 file 或 rpc）" >&2
+            log_line ERROR Tracker "未知模式: ${1}（应为 file 或 rpc）"
             return 1
             ;;
     esac

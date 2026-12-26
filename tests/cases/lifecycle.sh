@@ -28,6 +28,9 @@ bt_completion() {
     case "${mode}" in
         filter-partial)
             setting content-filter true
+            mkdir /downloads/fixture-task/{empty,locked}
+            touch /downloads/fixture-task/locked/blocked.txt
+            chmod a-w /downloads/fixture-task/locked
             printf 'exclude-file=txt\nkeyword-file=remove\n' > /config/文件过滤.conf ;;
         filter-all)
             setting content-filter true
@@ -57,7 +60,12 @@ bt_completion() {
     case "${mode}" in
         filter-partial)
             absent /downloads/completed/fixture-task/remove.txt
-            assert '记录过滤文件' grep -Fq remove.txt /config/logs/文件过滤日志.log ;;
+            assert '过滤删除记录包含时间戳和级别' grep -Eq \
+                '^[0-9]{4}/[0-9]{2}/[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2} \[INFO\] \[文件过滤\] .*remove\.txt' /config/logs/文件过滤日志.log
+            absent /downloads/completed/fixture-task/empty
+            assert '记录空目录清理' grep -Fq '[INFO] [空目录清理] 已过滤删除: /downloads/fixture-task/empty' /config/logs/文件过滤日志.log
+            assert '删不掉的文件随任务保留' test -f /downloads/completed/fixture-task/locked/blocked.txt
+            assert '过滤失败单独留档' grep -Fq '[ERROR] [文件过滤] 过滤删除失败: /downloads/fixture-task/locked/blocked.txt' /config/logs/文件过滤日志.log ;;
         filter-all)
             same_file "${TESTS}/fixtures/remove.txt" /downloads/completed/fixture-task/remove.txt
             assert '保护时不清理空目录' test -d /downloads/completed/fixture-task/empty
@@ -201,7 +209,7 @@ stop_task() {
         assert '新任务以新名字进入回收站' test -d "${destination}"
         same_file /tmp/stopped-keep "${destination}/keep.mp4"
         same_file /tmp/stopped-remove "${destination}/remove.txt"
-        assert '记录回收结果' grep -Fq "成功移动文件到回收站: /downloads/fixture-task -> ${destination}" /config/logs/recycle.log
+        assert '记录回收结果' grep -Fq "[INFO] [重名回收] 成功移动文件到回收站: /downloads/fixture-task -> ${destination}" /config/logs/recycle.log
     elif [ "${mode}" = recycle-failure ]; then
         absent /downloads/recycle/fixture-task
         assert '记录已接受的永久删除退路' grep -Fq '已删除文件' /config/logs/recycle.log
@@ -244,6 +252,7 @@ repeat_active() {
     [ "${progressed}" = true ] || die '任务未在被取消前获得下载进度，场景没有验证到目标现场'
     absent /downloads/peer-task
     absent /downloads/peer-task.aria2
+    assert '重复任务清理记录关联任务' grep -Fq "[INFO] [重复任务清理] 重复任务清理完成（GID=$gid）: /downloads/peer-task" /config/logs/delete.log
     equal OLD "$(cat /downloads/completed/peer-task/old)" '已有副本完整'
 }
 recycle_active() {

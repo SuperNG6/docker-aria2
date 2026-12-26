@@ -1,11 +1,6 @@
 #!/usr/bin/env bash
 # 文件操作库：移动、删除、回收站、清理 .aria2 控制文件
-# 所有函数依赖 log.sh 的颜色变量和 DATE_TIME()，事件脚本通过 lib/event.sh 引入
-#
-# 颜色规约（与 TASK_INFO 一致，让 docker logs 中关键信息一眼可见）：
-#   绿色 LIGHT_GREEN：正常路径（SOURCE_PATH / TARGET_PATH / 数值）
-#   黄色 YELLOW：警示路径（move-failed 退路目录、未知值）
-#   紫色 LIGHT_PURPLE：种子相关（TORRENT_FILE，与 TASK_INFO 紫色字段一致）
+# 由 lib/event.sh 引入日志库并设置日志路径。
 
 # 判断 SOURCE_PATH 是否是 /downloads 下的具体任务路径。
 # 除根目录外，也拒绝项目共享目录本身；BT 根目录若与这些名称撞名，
@@ -40,7 +35,7 @@ PRUNE_EMPTY_PARENTS() {
             *) break ;;
         esac
         rmdir -- "${dir}" 2>/dev/null || break
-        echo -e "$(DATE_TIME) ${INFO} 已删除空文件夹: ${LIGHT_GREEN_FONT_PREFIX}${dir}${FONT_COLOR_SUFFIX}"
+        log_line INFO 父目录清理 "已删除空文件夹: ${dir}"
         dir=$(dirname "${dir}")
     done
     return 0
@@ -60,7 +55,7 @@ _IN_TARGET_DIR() {
 # 分片目录可能属于多个同名种子。仅处理本任务的普通文件，校验核心写入的文件头。
 # 完成事件直接清理，回收和删除则等主文件操作成功。遇到冲突或失败保留原分片，不能触发回收失败的删除退路。
 HANDLE_BT_PARTS() {
-    local dir="${SOURCE_PATH}.aria2.parts" dest=${1:-} file name header matched=false
+    local dir="${SOURCE_PATH}.aria2.parts" dest=${1:-} file name header error matched=false
     [[ ${INFO_HASH:-} =~ ^[0-9a-f]{40}$ && -d $dir && ! -L $dir ]] || return 0
     for file in "$dir/$INFO_HASH".*; do
         [[ -f $file && ! -L $file && ${file##*.} =~ ^[1-9][0-9]*$ ]] || continue
@@ -69,12 +64,16 @@ HANDLE_BT_PARTS() {
         [[ $header =~ ^"aria2-parts/1 $name "[0-9]+" "[0-9]+" "[1-9][0-9]*$ ]] || continue
         matched=true
         if [[ -z $dest ]]; then
-            rm -f -- "$file" || echo "WARNING: 无法删除 BT 分片 $file" >&2
+            if error=$(rm -f -- "$file" 2>&1); then
+                log_line INFO 分片清理 "已删除 BT 分片: $file"
+            else
+                log_line WARNING 分片清理 "无法删除 BT 分片: $file（$error）"
+            fi
         elif [[ ! -L $dest ]] && mkdir -p -- "$dest" &&
             [[ ! -e $dest/$name && ! -L $dest/$name ]] && mv -nT -- "$file" "$dest/$name" && [[ ! -e $file ]]; then
-            continue
+            log_line INFO 分片回收 "已回收 BT 分片: $file -> $dest/$name"
         else
-            echo "WARNING: BT 分片保留在原路径 $file" >&2
+            log_line WARNING 分片回收 "BT 分片保留在原路径: $file"
         fi
     done
     if $matched; then rmdir -- "$dir" 2>/dev/null || true; fi
@@ -119,9 +118,14 @@ _RECYCLE_DESTINATION() {
 
 # 删除 aria2 下载控制文件（.aria2 后缀），任务结束后清理用
 RM_ARIA2() {
+    local error
     if [ -e "${SOURCE_PATH}.aria2" ]; then
-        rm -f "${SOURCE_PATH}.aria2"
-        echo -e "$(DATE_TIME) ${INFO} 已删除文件: ${LIGHT_GREEN_FONT_PREFIX}${SOURCE_PATH}.aria2${FONT_COLOR_SUFFIX}"
+        if error=$(rm -f -- "${SOURCE_PATH}.aria2" 2>&1); then
+            log_line INFO 控制文件清理 "已删除控制文件: ${SOURCE_PATH}.aria2"
+        else
+            log_line ERROR 控制文件清理 "删除控制文件失败: ${SOURCE_PATH}.aria2（$error）"
+            return 1
+        fi
     fi
 }
 
@@ -156,8 +160,7 @@ _CHECK_SPACE() {
     (( available >= required )) && return 0
     required_gb=$(awk "BEGIN {printf \"%.2f\", ${required}/1024/1024/1024}")
     available_gb=$(awk "BEGIN {printf \"%.2f\", ${available}/1024/1024/1024}")
-    echo -e "$(DATE_TIME) ${ERROR} 目标磁盘空间不足！需 ${LIGHT_GREEN_FONT_PREFIX}${required_gb}${FONT_COLOR_SUFFIX} GB，可用 ${LIGHT_GREEN_FONT_PREFIX}${available_gb}${FONT_COLOR_SUFFIX} GB" >&2
-    log_line "${MOVE_LOG}" ERROR "目标磁盘空间不足。需:${required_gb}G 可用:${available_gb}G 源:${src} -> 目标:${dst}"
+    log_line ERROR 空间检查 "目标磁盘空间不足。需:${required_gb}G 可用:${available_gb}G 源:${src} -> 目标:${dst}"
     return 1
 }
 
@@ -169,11 +172,9 @@ _MOVE_TO_FAILED() {
     local fail_dir="${DOWNLOAD_PATH}/move-failed"
     mkdir -p "${fail_dir}"
     if MOVE_SOURCE_PATH "${fail_dir}"; then
-        echo -e "$(DATE_TIME) ${INFO} ${reason}已将文件移动至: ${LIGHT_GREEN_FONT_PREFIX}${SOURCE_PATH}${FONT_COLOR_SUFFIX} -> ${YELLOW_FONT_PREFIX}${fail_dir}${FONT_COLOR_SUFFIX}"
-        log_line "${MOVE_LOG}" INFO "${reason}已将文件移动至: ${SOURCE_PATH} -> ${fail_dir}"
+        log_line INFO 移动回退 "${reason}已将文件移动至: ${SOURCE_PATH} -> ${fail_dir}"
     else
-        echo -e "$(DATE_TIME) ${ERROR} 移动到 ${YELLOW_FONT_PREFIX}${fail_dir}${FONT_COLOR_SUFFIX} 依然失败: ${LIGHT_GREEN_FONT_PREFIX}${SOURCE_PATH}${FONT_COLOR_SUFFIX}" >&2
-        log_line "${MOVE_LOG}" ERROR "移动到 ${fail_dir} 依然失败: ${SOURCE_PATH}"
+        log_line ERROR 移动回退 "移动到 ${fail_dir} 依然失败: ${SOURCE_PATH}"
         return 1
     fi
 }
@@ -202,41 +203,38 @@ MOVE_FILE() {
     esac
     if _IN_TARGET_DIR; then
         RM_ARIA2
-        echo -e "$(DATE_TIME) ${INFO} 任务已位于 ${LIGHT_GREEN_FONT_PREFIX}${TARGET_DIR}${FONT_COLOR_SUFFIX} 内，不再移动: ${LIGHT_GREEN_FONT_PREFIX}${SOURCE_PATH}${FONT_COLOR_SUFFIX}"
+        log_line INFO 移动检查 "任务已位于 ${TARGET_DIR} 内，不再移动: ${SOURCE_PATH}"
         return
     fi
 
-    TASK_TYPE=": 移动任务文件"
+    TASK_TYPE="移动任务文件"
     TASK_INFO
     CLEAN_UP
-    echo -e "$(DATE_TIME) ${INFO} 开始移动该任务文件到: ${LIGHT_GREEN_FONT_PREFIX}${TARGET_PATH}${FONT_COLOR_SUFFIX}"
+    log_line INFO 移动准备 "开始移动该任务文件到: ${TARGET_PATH}"
     # 目标目录建不出来时，stat 取不到设备号会被误判为跨盘，再误报"空间不足"；
     # 直接按移动失败走 move-failed，日志写明真实原因
     if ! mkdir -p "${TARGET_PATH}"; then
-        echo -e "$(DATE_TIME) ${ERROR} 无法创建目标文件夹: ${LIGHT_GREEN_FONT_PREFIX}${TARGET_PATH}${FONT_COLOR_SUFFIX}" >&2
-        log_line "${MOVE_LOG}" ERROR "无法创建目标文件夹: ${TARGET_PATH}"
+        log_line ERROR 文件移动 "无法创建目标文件夹: ${TARGET_PATH}"
         _MOVE_TO_FAILED "因无法创建目标文件夹，"
         return 1
     fi
 
     # 跨盘前先验空间，空间不足走 move-failed 回退避免半成品
     if _IS_CROSS_DEVICE "${SOURCE_PATH}" "${TARGET_PATH}"; then
-        echo -e "$(DATE_TIME) ${INFO} 检测到跨磁盘移动，正在检查目标磁盘空间..."
+        log_line INFO 移动检查 "检测到跨磁盘移动，正在检查目标磁盘空间..."
         if ! _CHECK_SPACE "${SOURCE_PATH}" "${TARGET_PATH}"; then
-            echo -e "$(DATE_TIME) ${WARNING} 尝试将任务移动到: ${YELLOW_FONT_PREFIX}${DOWNLOAD_PATH}/move-failed${FONT_COLOR_SUFFIX}" >&2
+            log_line WARNING 移动准备 "尝试将任务移动到: ${DOWNLOAD_PATH}/move-failed"
             _MOVE_TO_FAILED "因目标磁盘空间不足，"
             return 1
         fi
-        echo -e "$(DATE_TIME) ${INFO} 目标磁盘空间充足。"
+        log_line INFO 移动检查 "目标磁盘空间充足。"
     fi
 
     # 执行移动；失败回退到 move-failed 目录
     if MOVE_SOURCE_PATH "${TARGET_PATH}"; then
-        echo -e "$(DATE_TIME) ${INFO} 已移动文件至目标文件夹: ${LIGHT_GREEN_FONT_PREFIX}${SOURCE_PATH}${FONT_COLOR_SUFFIX} -> ${LIGHT_GREEN_FONT_PREFIX}${TARGET_PATH}${FONT_COLOR_SUFFIX}"
-        log_line "${MOVE_LOG}" INFO "已移动文件至目标文件夹: ${SOURCE_PATH} -> ${TARGET_PATH}"
+        log_line INFO 文件移动 "已移动文件至目标文件夹: ${SOURCE_PATH} -> ${TARGET_PATH}"
     else
-        echo -e "$(DATE_TIME) ${ERROR} 文件移动失败: ${LIGHT_GREEN_FONT_PREFIX}${SOURCE_PATH}${FONT_COLOR_SUFFIX}" >&2
-        log_line "${MOVE_LOG}" ERROR "文件移动失败: ${SOURCE_PATH}"
+        log_line ERROR 文件移动 "文件移动失败: ${SOURCE_PATH}"
         _MOVE_TO_FAILED
         return 1
     fi
@@ -244,15 +242,13 @@ MOVE_FILE() {
 
 # 彻底删除任务文件（RMTASK=delete 时由 stop.sh 调用）
 DELETE_FILE() {
-    TASK_TYPE=": 删除任务文件"
+    TASK_TYPE="删除任务文件"
     TASK_INFO no-target    # 删除场景无目标路径，传 no-target 隐藏对应行
-    echo -e "$(DATE_TIME) ${INFO} 下载已停止，开始删除文件..."
+    log_line INFO 删除准备 "下载已停止，开始删除文件..."
     if REMOVE_SOURCE_PATH; then
-        echo -e "$(DATE_TIME) ${INFO} 已删除文件: ${LIGHT_GREEN_FONT_PREFIX}${SOURCE_PATH}${FONT_COLOR_SUFFIX}"
-        log_line "${DELETE_LOG}" INFO "文件删除成功: ${SOURCE_PATH}"
+        log_line INFO 永久删除 "文件删除成功: ${SOURCE_PATH}"
     else
-        echo -e "$(DATE_TIME) ${ERROR} 文件删除失败: ${LIGHT_GREEN_FONT_PREFIX}${SOURCE_PATH}${FONT_COLOR_SUFFIX}" >&2
-        log_line "${DELETE_LOG}" ERROR "文件删除失败: ${SOURCE_PATH}"
+        log_line ERROR 永久删除 "文件删除失败: ${SOURCE_PATH}"
         return 1
     fi
 }
@@ -261,30 +257,28 @@ DELETE_FILE() {
 # 移动失败时降级为直接删除，避免文件滞留在下载目录
 MOVE_RECYCLE() {
     if _IN_TARGET_DIR; then
-        echo -e "$(DATE_TIME) ${INFO} 任务已位于回收站内，不再移动: ${LIGHT_GREEN_FONT_PREFIX}${SOURCE_PATH}${FONT_COLOR_SUFFIX}"
+        log_line INFO 回收检查 "任务已位于回收站内，不再移动: ${SOURCE_PATH}"
         return
     fi
-    TASK_TYPE=": 移动任务文件至回收站"
+    TASK_TYPE="移动任务文件至回收站"
     TASK_INFO
-    echo -e "$(DATE_TIME) ${INFO} 开始移动已下载的任务至回收站 ${LIGHT_GREEN_FONT_PREFIX}${TARGET_PATH}${FONT_COLOR_SUFFIX}"
+    log_line INFO 回收准备 "开始移动已下载的任务至回收站 ${TARGET_PATH}"
     mkdir -p "${TARGET_PATH}"
-    local destination
+    local destination category=文件回收
     destination=$(_RECYCLE_DESTINATION)
+    [[ $destination == "$TARGET_PATH" ]] || category=重名回收
     if MOVE_SOURCE_PATH "${destination}" recycle; then
-        echo -e "$(DATE_TIME) ${INFO} 已移至回收站: ${LIGHT_GREEN_FONT_PREFIX}${SOURCE_PATH}${FONT_COLOR_SUFFIX} -> ${LIGHT_GREEN_FONT_PREFIX}${destination}${FONT_COLOR_SUFFIX}"
-        log_line "${RECYCLE_LOG}" INFO "成功移动文件到回收站: ${SOURCE_PATH} -> ${destination}"
+        log_line INFO "$category" "成功移动文件到回收站: ${SOURCE_PATH} -> ${destination}"
         return
     fi
 
     # 移到回收站失败，降级为删除
-    echo -e "$(DATE_TIME) ${ERROR} 移动文件到回收站失败: ${LIGHT_GREEN_FONT_PREFIX}${SOURCE_PATH}${FONT_COLOR_SUFFIX}" >&2
-    echo -e "$(DATE_TIME) ${INFO} 尝试删除文件: ${LIGHT_GREEN_FONT_PREFIX}${SOURCE_PATH}${FONT_COLOR_SUFFIX}"
+    log_line ERROR 文件回收 "移动文件到回收站失败: ${SOURCE_PATH}"
+    log_line INFO 删除准备 "尝试删除文件: ${SOURCE_PATH}"
     if REMOVE_SOURCE_PATH; then
-        echo -e "$(DATE_TIME) ${INFO} 已删除文件: ${LIGHT_GREEN_FONT_PREFIX}${SOURCE_PATH}${FONT_COLOR_SUFFIX}"
-        log_line "${RECYCLE_LOG}" WARNING "移动文件到回收站失败，已删除文件: ${SOURCE_PATH}"
+        log_line WARNING 回收失败转删除 "移动文件到回收站失败，已删除文件: ${SOURCE_PATH}"
     else
-        echo -e "$(DATE_TIME) ${ERROR} 删除文件也失败: ${LIGHT_GREEN_FONT_PREFIX}${SOURCE_PATH}${FONT_COLOR_SUFFIX}" >&2
-        log_line "${RECYCLE_LOG}" ERROR "移动到回收站和删除文件都失败: ${SOURCE_PATH}"
+        log_line ERROR 回收失败转删除 "移动到回收站和删除文件都失败: ${SOURCE_PATH}"
         return 1
     fi
 }
@@ -310,7 +304,7 @@ HANDLE_STOP_TASK() {
             RM_ARIA2
             ;;
         *)
-            echo -e "$(DATE_TIME) ${WARNING} 未知的 RMTASK 值: ${YELLOW_FONT_PREFIX}${RMTASK}${FONT_COLOR_SUFFIX}（不处理文件、.aria2 或种子）" >&2
+            log_line WARNING 配置 "未知的 RMTASK 值: ${RMTASK}（不处理文件、.aria2 或种子）"
             ;;
     esac
 }

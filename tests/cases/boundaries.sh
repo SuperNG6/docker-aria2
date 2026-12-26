@@ -73,6 +73,11 @@ t_bt_parts() {
     printf '用户文件' > "$dir/$INFO_HASH.3"
     ln -s "$dir/$INFO_HASH.3" "$dir/$INFO_HASH.4"
     printf '其他任务' > "$dir/other"
+    assert '分片目录设为只读' chmod a-w "$dir"
+    HANDLE_BT_PARTS
+    assert '删除失败保留分片' test -f "$dir/$part"
+    assert '分片删除警告留档' grep -Fq "[WARNING] [分片清理] 无法删除 BT 分片: $dir/$part" "$DELETE_LOG"
+    assert '恢复分片目录权限' chmod u+w "$dir"
     assert "仅移动主目录" MOVE_SOURCE_PATH "$target"
     assert "主目录已移动" test -d "$target/movie"
     absent "$target/movie.aria2.parts"
@@ -89,7 +94,34 @@ t_bt_parts() {
     printf 'OLD' > "$TEST_ROOT/conflict.aria2.parts/$part"
     HANDLE_BT_PARTS "$TEST_ROOT/conflict.aria2.parts"
     equal OLD "$(cat "$TEST_ROOT/conflict.aria2.parts/$part")" '重名不覆盖'
+    assert '回收冲突警告留档' grep -Fq '[WARNING] [分片回收]' "$RECYCLE_LOG"
     assert '冲突保留源分片' test -f "$SOURCE_PATH.aria2.parts/$part"
     assert '删除任务' REMOVE_SOURCE_PATH
     absent "$SOURCE_PATH.aria2.parts"
+}
+
+# 以 abc 权限验证删除结果与日志一致，并保证日志写入失败不改变操作结果。
+t_event_logs() {
+    local dir="$TEST_ROOT/readonly" out="$LOG_DIR/out" err="$LOG_DIR/err"
+    local SOURCE_PATH="$dir/task"
+    assert '创建控制文件目录' mkdir "$dir"
+    assert '创建控制文件' touch "$SOURCE_PATH.aria2"
+    assert '禁止删除' chmod a-w "$dir"
+    if RM_ARIA2 > "$out" 2> "$err"; then die '控制文件删除失败应返回非零'; fi
+    assert '控制文件仍在' test -f "$SOURCE_PATH.aria2"
+    assert '失败没有成功输出' test ! -s "$out"
+    assert '错误输出包含类型' grep -Fq '[控制文件清理]' "$err"
+    assert '删除错误留档' grep -Fq "[ERROR] [控制文件清理] 删除控制文件失败: $SOURCE_PATH.aria2" "$DELETE_LOG"
+    equal 1 "$(wc -l < "$DELETE_LOG")" '失败不得同时记成功'
+    assert '恢复权限' chmod u+w "$dir"
+    assert '清理控制文件' RM_ARIA2
+    assert '成功记录类型' grep -Fq '[INFO] [控制文件清理]' "$DELETE_LOG"
+    log_line INFO 文件过滤 $'a\\test\nb\r\e' > "$out"
+    equal 1 "$(wc -l < "$CF_LOG")" '特殊字符不能拆分日志'
+    assert '反斜杠保留、换行与颜色转义' grep -Fq '[INFO] [文件过滤] a\test\nb\r\e' "$CF_LOG"
+    if grep -q $'\e' "$CF_LOG"; then die '磁盘日志不应包含颜色码'; fi
+    assert '再次创建控制文件' touch "$SOURCE_PATH.aria2"
+    DELETE_LOG="$dir" RM_ARIA2 > "$out" 2> "$err" || die '日志写入失败不应改变删除结果'
+    absent "$SOURCE_PATH.aria2"
+    assert '写入失败告警' grep -Fq '[日志写入]' "$err"
 }

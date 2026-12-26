@@ -11,7 +11,6 @@
 #   backup        - 原名移动到 /config/backup-torrent 目录
 #   backup-rename - 重命名为 任务名.torrent 并移动到 /config/backup-torrent 目录（默认值）
 # 未知值时打印警告并保留原文件，避免静默丢失数据
-# 颜色规约：种子文件路径用紫色（与 TASK_INFO 紫色字段一致），未知值用黄色
 HANDLE_TORRENT() {
     local target action
     case "${TOR}" in
@@ -20,9 +19,9 @@ HANDLE_TORRENT() {
             ;;
         delete)
             if rm -f "${TORRENT_FILE}"; then
-                echo -e "$(DATE_TIME) ${INFO} 已删除种子文件: ${LIGHT_PURPLE_FONT_PREFIX}${TORRENT_FILE}${FONT_COLOR_SUFFIX}"
+                log_line INFO 种子删除 "已删除种子文件: ${TORRENT_FILE}"
             else
-                echo -e "$(DATE_TIME) ${ERROR} 删除种子文件失败: ${LIGHT_PURPLE_FONT_PREFIX}${TORRENT_FILE}${FONT_COLOR_SUFFIX}" >&2
+                log_line ERROR 种子删除 "删除种子文件失败: ${TORRENT_FILE}"
                 return 1
             fi
             return
@@ -31,15 +30,15 @@ HANDLE_TORRENT() {
         backup)        target="${BAK_TORRENT_DIR}/";                     action=备份种子文件 ;;
         backup-rename) target="${BAK_TORRENT_DIR}/${TASK_NAME}.torrent"; action=重命名并备份种子文件 ;;
         *)
-            echo -e "$(DATE_TIME) ${WARNING} 未知的 TOR 值: ${YELLOW_FONT_PREFIX}${TOR}${FONT_COLOR_SUFFIX}（保留原文件不处理）" >&2
+            log_line WARNING 种子处理 "未知的 TOR 值: ${TOR}（保留原文件不处理）"
             return
             ;;
     esac
     # 其余三种模式都是一次 mv，只是目标不同
     if mv -f "${TORRENT_FILE}" "${target}"; then
-        echo -e "$(DATE_TIME) ${INFO} ${action}: ${LIGHT_PURPLE_FONT_PREFIX}${TORRENT_FILE}${FONT_COLOR_SUFFIX} -> ${LIGHT_PURPLE_FONT_PREFIX}${target}${FONT_COLOR_SUFFIX}"
+        log_line INFO 种子处理 "${action}: ${TORRENT_FILE} -> ${target}"
     else
-        echo -e "$(DATE_TIME) ${ERROR} ${action}失败: ${LIGHT_PURPLE_FONT_PREFIX}${TORRENT_FILE}${FONT_COLOR_SUFFIX} -> ${LIGHT_PURPLE_FONT_PREFIX}${target}${FONT_COLOR_SUFFIX}" >&2
+        log_line ERROR 种子处理 "${action}失败: ${TORRENT_FILE} -> ${target}"
         return 1
     fi
 }

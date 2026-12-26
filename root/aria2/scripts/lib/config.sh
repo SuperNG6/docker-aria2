@@ -34,7 +34,7 @@ LOAD_CONF() {
 # 值中的 sed 元字符（反斜杠、&、分隔符 |）逐一转义，避免新增配置项值含特殊字符时炸裂
 SED_CONF() {
     if ! cp /aria2/conf/setting.conf /config/setting.conf.new; then
-        echo "错误: 无法复制配置模板，保留原配置" >&2
+        log_line ERROR 配置 "无法复制配置模板，保留原配置"
         rm -f /config/setting.conf.new
         return 1
     fi
@@ -46,12 +46,12 @@ SED_CONF() {
     done
     if [ "${failed}" -eq 0 ]; then
         if ! mv -f /config/setting.conf.new /config/setting.conf; then
-            echo "错误: 无法替换配置" >&2
+            log_line ERROR 配置 "无法替换配置"
             rm -f /config/setting.conf.new
             return 1
         fi
     else
-        echo "错误: 无法更新配置" >&2
+        log_line ERROR 配置 "无法更新配置"
         rm -f /config/setting.conf.new
         return 1
     fi

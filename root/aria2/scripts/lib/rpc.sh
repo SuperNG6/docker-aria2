@@ -42,7 +42,7 @@ REMOVE_REPEAT_TASK() {
 GET_RPC_RESULT() {
     RPC_RESULT="$(RPC_CALL aria2.tellStatus "$(_gid_params)")"
     if [ -z "${RPC_RESULT}" ]; then
-        echo -e "$(DATE_TIME) ${ERROR} Aria2 RPC interface error!" >&2
+        log_line ERROR RPC "Aria2 RPC interface error!"
         return 1
     fi
 }
@@ -54,7 +54,7 @@ _jq_field() {
     val=$(echo "${RPC_RESULT}" | jq -r ".result.${field}")
     if [ -z "${val}" ] || [ "${val}" = "null" ]; then
         echo "${RPC_RESULT}" | jq '.result' >&2
-        echo -e "$(DATE_TIME) ${ERROR} Failed to get ${field}!" >&2
+        log_line ERROR RPC "Failed to get ${field}!"
         return 1
     fi
     printf '%s' "${val}"
@@ -75,7 +75,7 @@ GET_INFO_HASH() {
     INFO_HASH=$(echo "${RPC_RESULT}" | jq -r '.result.infoHash')
     if [ -z "${INFO_HASH}" ]; then
         echo "${RPC_RESULT}" | jq '.result' >&2
-        echo -e "$(DATE_TIME) ${ERROR} Failed to get infoHash!" >&2
+        log_line ERROR RPC "Failed to get infoHash!"
         return 2
     fi
     [ "${INFO_HASH}" = "null" ] && return 1

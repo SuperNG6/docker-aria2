@@ -74,6 +74,10 @@ RPC 统一经 [`lib/rpc.sh`](../root/aria2/scripts/lib/rpc.sh) 的 `RPC_CALL` �
 
 `select-file` 变更由核心处理。活动任务内部重启可再次触发 start，未主动暂停时不依赖 pause hook。不要在 `RM_ARIA2` 中删除共享分片。`completed.sh` 在做种结束后、调用 `MOVE_FILE` 前清理本任务分片，不受移动开关影响。暂停移动不清理分片。回收或删除则在主文件操作成功后处理分片。`HANDLE_BT_PARTS` 检查同级 `<源路径>.aria2.parts/` 中的普通文件，校验 RPC infoHash、正整数索引及匹配的 `aria2-parts/1` 头。跳过软链接、其他任务和未知格式。移动使用最终名称（含回收重名后缀），分片冲突不覆盖。分片移动失败记录警告并保留源，不把已成功的回收转成永久删除。只在处理过匹配项后尝试移除空目录。
 
+### 5.2 事件日志
+
+事件脚本通过 [log.sh](../root/aria2/scripts/lib/log.sh) 的 `log_line 级别 类型 "消息"` 输出。调用方只负责确认操作结果并传入消息。时间、级别颜色、输出流、特殊字符处理和目标文件由日志库统一决定。新增持久化类型时同步更新日志库的类型映射、[日志系统 PRD](LOGGING_PRD.md) 和对应场景测试。未映射类型仅在终端显示。日志写入失败不能改变业务分支。
+
 ## 6. Tracker 与 cron
 
 [`lib/tracker.sh`](../root/aria2/scripts/lib/tracker.sh) 的 `file` 模式在启动时更新 `aria2.conf`；`rpc` 模式通过 `aria2.changeGlobalOption` 热更新，并要求响应 JSON 的 `.result == "OK"`。默认从 jsDelivr 上的 `all_aria2.txt` 获取，失败回退到 `cf.trackerslist.com`；`CTU` 可指定多个 URL，合并成功来源并去重。每个源最多尝试两次，每次限时 3 秒。全部失败时保留现有配置；cron 与事件 hook 的本地 RPC 请求共用 `RPC_CALL` 的时间上限，不重试。
@@ -111,7 +115,6 @@ bash tests/run.sh superng6/aria2:a2b-latest-s6v3 a2b
 | `crond` 由 `30-config` 直接启动，不是 s6 服务 | 保持现状。 |
 | 显式传入空值 `-e PORT=` 会让 hook 的 RPC 地址失效 | 不处理；Dockerfile 已提供默认值。 |
 | 跨盘 `mv` 进行中容器停止，会留下半份拷贝且不重试 | 接受的 `mv` 局限。 |
-| 日志用 `echo -e`，文件名中的反斜杠序列会被解释 | 仅影响显示；改动涉及约 56 行，不值得。 |
 | 回收站移动因目标不可写等原因真正失败时转永久删除 | 接受的退路，由 `recycle-failure` 场景固定。重名不属于失败，见 §5。 |
 | 完成后移动用 `mv -f`，同名文件会被覆盖；过滤只在移动流程中执行；RRT 遇历史同名目录会误判；MPT 会破坏原路径续传 | 已在 PRD §4 和入口脚本注释中说明，均可用开关规避。 |
 | 经 RPC 上传的种子以 `<sha1>.torrent` 留在下载目录，不被种子策略处理 | aria2 以整个种子文件的 SHA-1 命名，无法由 infoHash 推算；`setting.conf` 注释已说明。 |

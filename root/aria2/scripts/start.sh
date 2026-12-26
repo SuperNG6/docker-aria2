@@ -20,16 +20,17 @@ GUARD_EVENT                 # 磁力/无效任务跳过；路径错误退出
 # 注：本地清理与 RPC 移除是两步——RPC 失败时打 WARNING 但仍 exit 0（本地文件已无法回退）
 # 注：单文件 HTTP/FTP 任务因 GET_FINAL_PATH 不设 COMPLETED_DIR，此分支天然跳过（设计如此）
 if [ "${RRT}" = "true" ] && [ -d "${COMPLETED_DIR}" ] && [ "${TASK_STATUS}" != "error" ]; then
-    echo -e "$(DATE_TIME) ${WARNING} 发现目标文件夹已存在当前任务 ${LIGHT_GREEN_FONT_PREFIX}${COMPLETED_DIR}${FONT_COLOR_SUFFIX}" >&2
-    echo -e "$(DATE_TIME) ${WARNING} 正在删除该任务，并清除相关文件... ${LIGHT_GREEN_FONT_PREFIX}${SOURCE_PATH}${FONT_COLOR_SUFFIX}" >&2
+    log_line WARNING 重复任务检测 "发现目标文件夹已存在当前任务 ${COMPLETED_DIR}"
+    log_line WARNING 重复任务检测 "正在删除该任务，并清除相关文件... ${SOURCE_PATH}"
     CHECK_TORRENT
     RM_ARIA2
     if ! REMOVE_SOURCE_PATH; then
-        echo -e "$(DATE_TIME) ${ERROR} 重复任务文件删除失败: ${LIGHT_GREEN_FONT_PREFIX}${SOURCE_PATH}${FONT_COLOR_SUFFIX}" >&2
+        log_line ERROR 重复任务清理 "重复任务文件删除失败: ${SOURCE_PATH}"
         exit 1
     fi
+    log_line INFO 重复任务清理 "重复任务清理完成（GID=${TASK_GID}）: ${SOURCE_PATH}"
     if ! REMOVE_REPEAT_TASK; then
-        echo -e "$(DATE_TIME) ${WARNING} 本地文件已清理，但 RPC 取消任务失败（GID=${LIGHT_GREEN_FONT_PREFIX}${TASK_GID}${FONT_COLOR_SUFFIX}）；aria2 中任务仍存活，可能继续下载并产生新副本" >&2
+        log_line WARNING 重复任务清理 "本地文件已清理，但 RPC 取消任务失败（GID=${TASK_GID}）；aria2 中任务仍存活，可能继续下载并产生新副本"
     fi
     exit 0
 fi
