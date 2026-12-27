@@ -29,7 +29,7 @@ docker compose logs aria2
 
 [aria2b](https://github.com/SuperNG6/aria2b) 通过 RPC 识别 BT 客户端，用 iptables 和 ipset 封禁符合规则的 Peer。使用 `dev-aria2b` 或 `a2b-latest`，为服务添加 `cap_add: [NET_ADMIN]`，并在现有 `volumes` 中追加 `/lib/modules:/lib/modules:ro`。扫描间隔和封禁时长等 `ab-` 参数写入 `/config/aria2.conf`。
 
-仓库的 [docker-compose.yml](../docker-compose.yml) 是稳定版 aria2b 的 **host 网络**示例。它直接使用主机端口，部署前请更换公开密钥、核对目录权限，并限制对管理端口的访问。
+仓库的 [docker-compose.yml](../docker-compose.yml) 是开发版 aria2b（`dev-aria2b`）的 **host 网络**示例。它直接使用主机端口，部署前请更换公开密钥、核对目录权限，并限制对管理端口的访问。
 
 ### Docker CLI
 

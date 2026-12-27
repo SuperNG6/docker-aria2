@@ -19,7 +19,7 @@ mkdir -p \
 if [ -e /config/setting.conf ]; then
     . /aria2/scripts/lib/log.sh
     . /aria2/scripts/lib/config.sh
-    SED_CONF
+    SED_CONF || exit 1
 else
     cp /aria2/conf/setting.conf /config/setting.conf
 fi

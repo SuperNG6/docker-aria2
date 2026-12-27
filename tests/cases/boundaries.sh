@@ -24,7 +24,11 @@ config_copy_failure() {
     cp() { : > "$2"; return 1; }
     local rc=0
     SED_CONF > "${LOG_DIR}/copy-failure.log" 2>&1 || rc=$?
+    if ( . /etc/cont-init.d/20-config ) > "${LOG_DIR}/init-failure.log" 2>&1; then
+        die '配置升级失败时 20-config 必须返回非零'
+    fi
     unset -f cp
+    assert '初始化失败应来自配置模板复制' grep -Fq '无法复制配置模板' "${LOG_DIR}/init-failure.log"
     [ "${rc}" -ne 0 ] || die '复制失败必须返回非零'
     same_file "${LOG_DIR}/before.conf" /config/setting.conf
     absent /config/setting.conf.new
@@ -72,6 +76,7 @@ t_bt_parts() {
     printf 'aria2-parts/1 %s 0 8192 16384\nDATA' "$part" > "$dir/$part"
     printf '用户文件' > "$dir/$INFO_HASH.3"
     ln -s "$dir/$INFO_HASH.3" "$dir/$INFO_HASH.4"
+    printf 'aria2-parts/1 %s.backup.2 0 8192 16384\nDATA' "$INFO_HASH" > "$dir/$INFO_HASH.backup.2"
     printf '其他任务' > "$dir/other"
     assert '分片目录设为只读' chmod a-w "$dir"
     HANDLE_BT_PARTS
@@ -85,6 +90,9 @@ t_bt_parts() {
     assert "还原任务目录" mv "$target/movie" "$SOURCE_PATH"
     assert "回收任务和分片" MOVE_SOURCE_PATH "$target" recycle
     absent "$dir/$part"
+    assert '不回收多段后缀文件' test -f "$dir/$INFO_HASH.backup.2"
+    HANDLE_BT_PARTS
+    assert '不删除多段后缀文件' test -f "$dir/$INFO_HASH.backup.2"
     assert '忽略非核心文件' test -f "$dir/$INFO_HASH.3"
     assert '忽略软链接' test -L "$dir/$INFO_HASH.4"
     assert '保留其他任务' test -f "$dir/other"
@@ -124,4 +132,33 @@ t_event_logs() {
     DELETE_LOG="$dir" RM_ARIA2 > "$out" 2> "$err" || die '日志写入失败不应改变删除结果'
     absent "$SOURCE_PATH.aria2"
     assert '写入失败告警' grep -Fq '[日志写入]' "$err"
+}
+
+t_filter_failure() {
+    local fault SOURCE_PATH DET=true
+    for fault in count preview sort; do
+        SOURCE_PATH=$(make_task "$fault" a.txt:1 b.txt:1) || die '准备预检夹具失败'
+        assert '创建空目录' mkdir "$SOURCE_PATH/empty"
+        reset_filter_vars
+        EXCLUDE_FILE=txt
+        if [[ $fault == count ]]; then
+            assert '创建不可遍历目录' mkdir -m 000 "$SOURCE_PATH/locked"
+        elif [[ $fault == preview ]]; then
+            # 无效正则使第一条 find 失败，后面的有效规则不能继续删除。
+            EXCLUDE_FILE='['
+            KEYWORD_FILE=a
+        else
+            # shellcheck disable=SC2329
+            sort() { return 2; }
+        fi
+        : > "$CF_LOG"
+        DELETE_EXCLUDE_FILE && die "$fault 失败应返回非零"
+        unset -f sort
+        if [[ $fault == count ]]; then chmod 700 "$SOURCE_PATH/locked"; fi
+        DELETE_EMPTY_DIR
+        assert "$fault 失败保留 a.txt" test -f "$SOURCE_PATH/a.txt"
+        assert "$fault 失败保留 b.txt" test -f "$SOURCE_PATH/b.txt"
+        assert "$fault 失败保留空目录" test -d "$SOURCE_PATH/empty"
+        assert "$fault 失败记录错误" grep -Fq '[ERROR] [过滤保护]' "$CF_LOG"
+    done
 }

@@ -29,6 +29,7 @@ case "${CASE}" in
     parts) t_bt_parts ;;
     filter-rules) t_filter_rules ;;
     filter-guard) t_filter_eligibility_and_guard ;;
+    filter-failure) t_filter_failure ;;
     paths) t_path_contracts; path_aliases ;;
     move-fallback) move_target_unavailable ;;
     torrent) t_torrent_modes ;;

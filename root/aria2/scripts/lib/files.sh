@@ -58,8 +58,8 @@ HANDLE_BT_PARTS() {
     local dir="${SOURCE_PATH}.aria2.parts" dest=${1:-} file name header error matched=false
     [[ ${INFO_HASH:-} =~ ^[0-9a-f]{40}$ && -d $dir && ! -L $dir ]] || return 0
     for file in "$dir/$INFO_HASH".*; do
-        [[ -f $file && ! -L $file && ${file##*.} =~ ^[1-9][0-9]*$ ]] || continue
         name=${file##*/}
+        [[ -f $file && ! -L $file && $name =~ ^"$INFO_HASH."[1-9][0-9]*$ ]] || continue
         IFS= read -r -n 160 header < "$file" || continue
         [[ $header =~ ^"aria2-parts/1 $name "[0-9]+" "[0-9]+" "[1-9][0-9]*$ ]] || continue
         matched=true

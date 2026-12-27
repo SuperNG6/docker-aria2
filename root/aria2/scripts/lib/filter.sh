@@ -7,8 +7,8 @@
 # aria2 hook 传入的 FILE_NUM 偶尔与落盘内容不一致，不能用它决定是否过滤。
 DETECT_REAL_FILE_NUM() {
     if [ -d "${SOURCE_PATH:-}" ] && IS_TASK_SOURCE_PATH "${SOURCE_PATH}"; then
-        # NUL 分隔避免文件名中的换行影响计数。
-        REAL_FILE_NUM=$(find "${SOURCE_PATH}" -type f -print0 | tr -cd '\0' | wc -c)
+        # 每个文件输出一个字节，遍历失败时不能使用部分计数。
+        REAL_FILE_NUM=$(set -o pipefail; find "${SOURCE_PATH}" -type f -printf . | wc -c) || return 1
         REAL_FILE_NUM=${REAL_FILE_NUM//[[:space:]]/}
     elif [ -f "${SOURCE_PATH:-}" ] && IS_TASK_SOURCE_PATH "${SOURCE_PATH}"; then
         REAL_FILE_NUM=1
@@ -100,22 +100,26 @@ _delete_filtered() {
 # 所有规则集中在这里，确保预判和实际删除使用完全相同的匹配条件。
 _run_filter_rules() {
     local action=$1
-    [ -n "${MIN_SIZE_BYTES}" ]     && _filter_rule "${action}" -size "-${MIN_SIZE_BYTES}c"
-    [ -n "${EXCLUDE_FILE}" ]       && _filter_rule "${action}" -regextype posix-extended -iregex ".*\.(${EXCLUDE_FILE})"
+    [ -z "${MIN_SIZE_BYTES}" ]     || _filter_rule "${action}" -size "-${MIN_SIZE_BYTES}c" || return 1
+    [ -z "${EXCLUDE_FILE}" ]       || _filter_rule "${action}" -regextype posix-extended -iregex ".*\.(${EXCLUDE_FILE})" || return 1
     # find 的 -iregex 匹配完整路径；限定最后一个路径段，避免任务目录名命中后删光整个任务。
-    [ -n "${KEYWORD_FILE}" ]       && _filter_rule "${action}" -regextype posix-extended -iregex ".*/[^/]*(${KEYWORD_FILE})[^/]*"
-    [ -n "${INCLUDE_FILE}" ]       && _filter_rule "${action}" -regextype posix-extended ! -iregex ".*\.(${INCLUDE_FILE})"
-    [ -n "${EXCLUDE_FILE_REGEX}" ] && _filter_rule "${action}" -regextype posix-extended -iregex "${EXCLUDE_FILE_REGEX}"
-    [ -n "${INCLUDE_FILE_REGEX}" ] && _filter_rule "${action}" -regextype posix-extended ! -iregex "${INCLUDE_FILE_REGEX}"
+    [ -z "${KEYWORD_FILE}" ]       || _filter_rule "${action}" -regextype posix-extended -iregex ".*/[^/]*(${KEYWORD_FILE})[^/]*" || return 1
+    [ -z "${INCLUDE_FILE}" ]       || _filter_rule "${action}" -regextype posix-extended ! -iregex ".*\.(${INCLUDE_FILE})" || return 1
+    [ -z "${EXCLUDE_FILE_REGEX}" ] || _filter_rule "${action}" -regextype posix-extended -iregex "${EXCLUDE_FILE_REGEX}" || return 1
+    [ -z "${INCLUDE_FILE_REGEX}" ] || _filter_rule "${action}" -regextype posix-extended ! -iregex "${INCLUDE_FILE_REGEX}" || return 1
     return 0
 }
 
 # 按过滤规则删除任务目录内不需要的文件
 # 只在真实多文件任务（文件夹）中运行，防止 aria2 文件数错误导致误删或漏删
 DELETE_EXCLUDE_FILE() {
-    local candidate_file candidate_num
+    local candidate_num
+    FILTER_DELETE_BLOCKED=true
+    if ! DETECT_REAL_FILE_NUM; then
+        log_line ERROR 过滤保护 "无法统计任务文件，已跳过本次过滤: $SOURCE_PATH"
+        return 1
+    fi
     FILTER_DELETE_BLOCKED=false
-    DETECT_REAL_FILE_NUM
     [ "${REAL_FILE_NUM}" -gt 1 ] || return
     # min-size 写错时只忽略这一条规则；交给 find 会报错并让预览结果失真
     MIN_SIZE_BYTES=""
@@ -126,16 +130,16 @@ DELETE_EXCLUDE_FILE() {
     # 任一规则非空即进入删除流程（拼接判定比 6 个独立 -n 更紧凑）
     [ -n "${MIN_SIZE_BYTES}${INCLUDE_FILE}${EXCLUDE_FILE}${KEYWORD_FILE}${EXCLUDE_FILE_REGEX}${INCLUDE_FILE_REGEX}" ] || return
 
-    # 先汇总所有规则将删除的路径。只有确认至少会保留一个文件，才真正执行删除。
+    # 预检任一环节失败都不能用部分结果放行删除。pipefail 仅在统计子进程内生效。
     FILTER_DELETE_BLOCKED=true
-    if ! candidate_file=$(mktemp); then
-        log_line WARNING 过滤保护 "无法预检过滤结果，已跳过本次文件过滤: $SOURCE_PATH"
-        return
+    if ! candidate_num=$(
+        set -o pipefail
+        _run_filter_rules preview | sort -zu | tr -cd '\0' | wc -c
+    ); then
+        log_line ERROR 过滤保护 "无法预检过滤结果，已跳过本次过滤: $SOURCE_PATH"
+        return 1
     fi
-    _run_filter_rules preview > "${candidate_file}"
-    candidate_num=$(sort -zu "${candidate_file}" | tr -cd '\0' | wc -c)
     candidate_num=${candidate_num//[[:space:]]/}
-    rm -f "${candidate_file}"
 
     if [ "${candidate_num}" -ge "${REAL_FILE_NUM}" ]; then
         log_line WARNING 过滤保护 "过滤规则会删除当前任务全部文件，已跳过本次文件过滤: ${SOURCE_PATH}"
