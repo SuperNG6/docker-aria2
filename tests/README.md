@@ -4,6 +4,10 @@
 aria2c 是上游组件，不是被测对象：场景只用它产生真实的事件、hook 参数和 RPC 状态，
 被测的是本项目的封装（环境变量、配置、身份、服务）、hook 文件处理，以及用户经 RPC 操作时的结果。
 
+## Rust 与容器的测试范围
+
+在仓库根运行 `cargo test --locked` 验证路径和配置规则。容器测试从镜像调用 Rust 程序，覆盖 Bash 交接、热加载、权限和升级。运行 `bash tests/mutate.sh <镜像> <变体>` 时，路径变异只构建修改后的 helper 并注入隔离容器。需要 Python 3 和支持 BuildKit 的 Docker。检出目录需要允许容器内 abc 读取 root 与 tests 的内容，推荐在 umask 022 下检出。
+
 ## 运行
 
 先通过项目构建入口生成包含当前修改的镜像：
@@ -74,7 +78,7 @@ bash tests/run.sh superng6/aria2:a2b-latest-s6v3 a2b
 | `rpc-tls` | 开启 `rpc-secure` 后重启 | 明文 RPC 关闭，hook 经 HTTPS 回退仍完成移动 |
 | `a2b-restart`（仅 a2b） | root 执行 crontab 中的 aria2b 定时重启命令 | 间隔符合 `CRA2B`，aria2b 重启而 aria2c 不受影响 |
 | `lib:*` | abc 调用正式库函数 | 过滤边界（含 min-size 字节比较与 CRLF 规则）、路径等价、种子模式、tracker JSON、横幅脱敏、a2b 协议 |
-| `lib:config-failure` | 仅替换 cp，模拟写失败留下空临时文件 | 正式 SED_CONF 返回失败，旧配置字节不变 |
+| `lib:config-failure` | 禁止 abc 写配置目录 | Rust 升级命令和 20-config 返回失败，旧配置字节不变 |
 | `lib:move-fallback` | 目标目录位于不可创建的位置 | 任务移入 move-failed，日志写明无法创建目标目录而非空间不足 |
 | `lib:config-crlf` | CRLF 行尾的 setting.conf | 开关与横幅识别用户值，升级合并后不残留 CR |
 

@@ -10,6 +10,7 @@
 #    仅在确认"暂停 = 任务终结"语义时启用 MPT=true。
 
 . "$(dirname "${BASH_SOURCE[0]}")/lib/event.sh"
+LOAD_CONF || exit 1
 
 # aria2 的 on-download-pause 不提供暂停原因。BT 文件筛选会短暂暂停任务以变更 select-file，
 # 因此先等待 30 秒再查状态：已经恢复为 active/waiting 的任务不移动；仍 paused 才执行移动。
@@ -21,7 +22,7 @@ RUN_PAUSE_HOOK() {
     GUARD_EVENT                 # 磁力/无效任务跳过；路径错误退出
 
     sleep 30
-    LOAD_CONF
+    LOAD_CONF || return 1
     # 等待期间关闭功能时，取消本次尚未执行的移动。
     [ "${MPT}" = "true" ] || return 0
     if ! GET_RPC_RESULT || ! GET_TASK_STATUS; then

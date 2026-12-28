@@ -1,0 +1,27 @@
+name: Rust
+
+on:
+  pull_request:
+  push:
+    branches: [rust, dev, master, 'dev-*']
+
+permissions:
+  contents: read
+
+jobs:
+  helper:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: 检查格式、静态分析与单元测试
+        run: |
+          rustup toolchain install 1.90.0 --profile minimal --component rustfmt,clippy
+          rustup override set 1.90.0
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+      - name: 验证三种架构的镜像构建阶段
+        run: |
+          for platform in linux/amd64 linux/arm64 linux/arm/v7; do
+            docker build --platform "$platform" --target helper .
+          done

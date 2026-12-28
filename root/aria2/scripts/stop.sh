@@ -9,6 +9,7 @@
 # TASK_STATUS=error 时（下载出错）不执行任何文件操作，避免误删损坏文件
 
 . "$(dirname "${BASH_SOURCE[0]}")/lib/event.sh"
+LOAD_CONF || exit 1
 
 INIT_EVENT recycle "$@"  # 初始化路径（目标目录：recycle）
 GUARD_EVENT              # 磁力/无效任务跳过；路径错误退出

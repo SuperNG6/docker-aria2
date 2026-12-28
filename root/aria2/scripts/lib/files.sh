@@ -6,19 +6,7 @@
 # 除根目录外，也拒绝项目共享目录本身；BT 根目录若与这些名称撞名，
 # 不能把历史 completed/recycle/move-failed 内容当成本次任务整体操作。
 IS_TASK_SOURCE_PATH() {
-    local root="${DOWNLOAD_PATH%/}" path="${1:-}"
-    [ -n "${root}" ] && [ -n "${path}" ] || return 1
-    # 消除重复斜杠和 . / ..，避免共享目录的等价写法绕过检查。
-    # -m 允许任务文件尚未落盘；-s 保留软链接的原有操作语义。
-    root=$(realpath -ms -- "${root}") || return 1
-    path=$(realpath -ms -- "${path}") || return 1
-    case "${path}" in
-        "${root}"|"${root}/completed"|"${root}/recycle"|"${root}/move-failed")
-            return 1
-            ;;
-        "${root}/"*) return 0 ;;
-        *)           return 1 ;;
-    esac
+    aria2-helper check-source "${1:-}"
 }
 
 # 任务源路径移走或删除后，逐级删除已变空的父目录，止于任务下载目录（不含）。

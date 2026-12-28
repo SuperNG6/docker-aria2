@@ -13,11 +13,14 @@
 | [`root/etc/services.d/`](../root/etc/services.d) | s6 监管 aria2c、WebUI 和可选 aria2b |
 | [`root/aria2/conf/`](../root/aria2/conf) | 首次启动的 aria2、行为、过滤及 cron 模板 |
 | [`root/aria2/scripts/`](../root/aria2/scripts) | 四个事件入口及 `lib/` 公共函数 |
+| [`src/`](../src) | Rust 入口、行为配置加载与升级、任务路径计算和保护，见 [开发规范](RUST_DEVELOPMENT.md) 与 [设计](RUST_DESIGN.md) |
 | [`tests/`](../tests) | Bash 静态检查、库测试、真实容器场景及变异验证 |
 
 ## 2. 构建产物与依赖
 
-Dockerfile 的全局构建参数 `S6_VERSION` 同时选择 builder 和最终镜像的基础镜像。两版共用 `ALPINE_VERSION`（默认 `3.25.1`），`s6v2` 使用 `superng6/alpine:${ALPINE_VERSION}`，`s6v3` 使用 `superng6/alpine:${ALPINE_VERSION}-s6v3`。v3 通过兼容层复用 `cont-init.d` 和 `services.d`。`./build.sh all all` 在本机构建两种版本的全部变体，`all` 仅供脚本展开。仓库没有固定基础镜像 digest，也未在 Dockerfile 中安装 `bash`、`curl`、`wget` 或 s6：构建与启动依赖基础镜像提供这些命令、`/init`、`with-contenv`、`s6-setuidgid`、`s6-svc` 和 `abc` 用户。脚本还调用 `chown`、`crond`、`crontab`、`realpath`、`stat`、`du`、`df`、`awk`、`sed`、`sort` 等工具；跨盘空间检查需要 `du -sb`、`df --output=avail -B1` 和 `stat -c %d` 的实现。Dockerfile 默认 `PUID=1026`、`PGID=100`；`40-config` 将 `/config`、`/www`、`/downloads` 递归授权给 `abc`。基础镜像的具体包版本和预设 UID/GID 不由本仓库锁定。
+Dockerfile 的全局构建参数 `S6_VERSION` 同时选择 builder 和最终镜像的基础镜像。两版共用 `ALPINE_VERSION`（默认 `3.25.1`），`s6v2` 使用 `superng6/alpine:${ALPINE_VERSION}`，`s6v3` 使用 `superng6/alpine:${ALPINE_VERSION}-s6v3`。v3 通过兼容层复用 `cont-init.d` 和 `services.d`。`./build.sh all all` 在本机构建两种版本的全部变体，`all` 仅供脚本展开。仓库没有固定基础镜像 digest，也未在 Dockerfile 中安装 `bash`、`curl`、`wget` 或 s6：构建与启动依赖基础镜像提供这些命令、`/init`、`with-contenv`、`s6-setuidgid`、`s6-svc` 和 `abc` 用户。脚本还调用 `chown`、`crond`、`crontab`、`stat`、`du`、`df`、`awk`、`sed`、`sort` 等工具；跨盘空间检查需要 `du -sb`、`df --output=avail -B1` 和 `stat -c %d` 的实现。Dockerfile 默认 `PUID=1026`、`PGID=100`；`40-config` 将 `/config`、`/www`、`/downloads` 递归授权给 `abc`。基础镜像的具体包版本和预设 UID/GID 不由本仓库锁定。
+
+独立的 helper 阶段在构建机上用 Rust 1.90、rust-lld 和 musl 交叉编译，目标平台由 BuildKit 提供。只把静态程序复制到 `/usr/local/bin/aria2-helper`。
 
 builder 从最新 release 下载 SuperNG6/aria2 静态 aria2c 和 AriaNg AllInOne，使用基础镜像自带的 BusyBox unzip 提取 `index.html`。核心从同一发布标签下载目标压缩包与 SHA256SUMS，校验通过后检查即时清理、Tracker 代理及增强重试选项。镜像保留 `/aria2/core.version` 和 `/aria2/build-info.json`，CI 核对可执行文件摘要及 CA 证书。最终镜像额外安装 `darkhttpd`、`jq`、`findutils`。`VARIANT=a2b` 再增加 `iptables`、`iptables-legacy`、`ipset`、`nodejs` 和 aria2b；`standard` 删除 aria2b 服务目录。`A2B_DEFAULT` 与变体配套，供运行时默认开关使用。仓库的 compose 示例和 CI 为 a2b 提供 `NET_ADMIN`，并在可用时只读挂载 `/lib/modules`；a2b 启动脚本将 `/config/aria2.conf` 路径传给 aria2b。
 
@@ -43,7 +46,7 @@ services.d  由 s6 监管 aria2c、webui、aria2b
 | 路径 | 所有权与更新规则 |
 | --- | --- |
 | `/config/aria2.conf` | 首次复制模板；后续保留用户配置，但 `30-config` 每次启动重写四个 `on-download-*`、RPC/BT 端口、`bt-save-metadata`、`file-allocation`，`UT=true` 时更新 `bt-tracker`。这些 key 用锚定 `sed` 替换已有行，缺行（含只有注释行）时追加，保证用户自带配置也能注册 hook；其余内容原样保留。 |
-| `/config/setting.conf` | 文件处理行为的唯一接口；每次 hook 通过 [`lib/config.sh`](../root/aria2/scripts/lib/config.sh) 重新加载，值中的 CR 会被去掉以兼容 CRLF 行尾。重启时以新版模板创建 `.new`，填入旧文件中已知 key 的值，再原子替换；未知 key 和旧注释不保留。 |
+| `/config/setting.conf` | 文件处理行为的唯一接口；每次 hook 通过 [`lib/config.sh`](../root/aria2/scripts/lib/config.sh) 重新加载，由 `aria2-helper settings` 读取 UTF-8 配置，支持 CRLF。缺失和空值使用内置模板默认值。重复的已知键或值含 NUL、内嵌 CR 时拒绝读取，事件停止操作。启动时 `aria2-helper upgrade` 在同目录独占创建临时文件，写入并同步后原子替换。失败保留旧文件并返回非零。未知 key 和旧注释不保留。 |
 | `/config/文件过滤.conf` | 执行过滤时由 [`lib/filter.sh`](../root/aria2/scripts/lib/filter.sh) 读取，同样去掉 CR。 |
 | `/config/aria2.session`、`dht.dat` | aria2 会话与 DHT 数据。 |
 | `/config/logs/`、`backup-torrent/` | 文件操作日志与磁力元数据种子备份。 |
@@ -58,6 +61,8 @@ services.d  由 s6 监管 aria2c、webui、aria2b
 `start.sh`、`pause.sh`、`stop.sh`、`completed.sh` 均加载 [`lib/event.sh`](../root/aria2/scripts/lib/event.sh)。aria2 传入 GID、文件数和第一个文件路径；事件初始化依次执行 **公共路径 → completed/recycle 目标 → [`lib/rpc.sh`](../root/aria2/scripts/lib/rpc.sh) 查询任务 → 计算源与目标路径**。目标目录必须先于路径计算确定。库以 `${BASH_SOURCE[0]}` 找到自身；事件辅助函数以返回码和 stderr 报错，由入口决定是否退出。
 
 RPC 统一经 [`lib/rpc.sh`](../root/aria2/scripts/lib/rpc.sh) 的 `RPC_CALL` 发出：用 `jq` 构造 JSON，先试本地 HTTP，失败再试 HTTPS 并允许自签证书，单次请求最长 15 秒。`tellStatus` 提供状态、下载目录、infoHash；非 BT 的 `infoHash=null` 是正常结果。磁力任务在尚无文件路径或文件数为零时跳过文件操作。
+
+`aria2-helper resolve` 接收下载目录、首个文件、文件数、infoHash 和目标根，按顺序返回规范化目录、首个文件、任务源、目标目录、任务名及去重目录。路径和配置字段用 NUL 分隔，Shell 检查字段数量和退出码。文件操作前的 `check-source` 与 resolve 共用 TaskPath 词法检查，不解析软链接。
 
 路径规则是删除和移动的安全边界：多文件任务，以及位于任务下载目录子目录中的 BT 任务，取首层任务目录整体处理；单文件 HTTP/FTP 和根目录单文件 BT 只处理文件本身，以保留共享分类目录中的其他文件。目标保留 `/downloads` 内相对路径。源路径移走或删除后，`PRUNE_EMPTY_PARENTS` 用 `rmdir` 逐级清理已变空的父目录，止于任务下载目录；停止路径因此先删 `.aria2` 再处理文件。若 aria2 恰在 `mkdir` 与打开文件之间启动同目录的新任务，`rmdir` 有极小窗口与之竞争，这是已接受的取舍。规范化后拒绝 `/downloads` 根目录、其外部路径，以及 `completed`、`recycle`、`move-failed` 三个共享目录本身。只有文件夹任务计算 `COMPLETED_DIR`，用于开始事件的去重。
 

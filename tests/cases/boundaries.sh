@@ -17,21 +17,20 @@ path_aliases() {
 }
 
 config_copy_failure() {
-    # 只替换不确定的文件复制边界；仍调用完整的正式 SED_CONF。
-    assert '准备非默认配置' bash -c 'printf "move-task=dmof\nremove-task=recycle\n" > /config/setting.conf'
+    # 以 abc 身份阻止同目录创建临时文件，同时检查正式启动入口的退出码。
+    printf 'move-task=dmof\nremove-task=recycle\n' > /config/setting.conf
     assert '保存旧配置快照' cp /config/setting.conf "${LOG_DIR}/before.conf"
-    # shellcheck disable=SC2329
-    cp() { : > "$2"; return 1; }
+    assert '禁止配置目录写入' chmod a-w /config
     local rc=0
-    SED_CONF > "${LOG_DIR}/copy-failure.log" 2>&1 || rc=$?
+    aria2-helper upgrade > "${LOG_DIR}/upgrade.log" 2>&1 || rc=$?
     if ( . /etc/cont-init.d/20-config ) > "${LOG_DIR}/init-failure.log" 2>&1; then
         die '配置升级失败时 20-config 必须返回非零'
     fi
-    unset -f cp
-    assert '初始化失败应来自配置模板复制' grep -Fq '无法复制配置模板' "${LOG_DIR}/init-failure.log"
-    [ "${rc}" -ne 0 ] || die '复制失败必须返回非零'
+    assert '恢复权限' chmod u+w /config
+    assert '初始化失败应来自配置升级' grep -Fq '无法更新配置' "${LOG_DIR}/init-failure.log"
+    [ "${rc}" -ne 0 ] || die '写入失败必须返回非零'
     same_file "${LOG_DIR}/before.conf" /config/setting.conf
-    absent /config/setting.conf.new
+    if compgen -G '/config/setting.conf.*.new' > /dev/null; then die '残留临时文件'; fi
 }
 
 move_target_unavailable() {
@@ -64,7 +63,7 @@ crlf_settings() {
     equal recycle "${RMTASK}" 'CRLF remove-task'
     out=$(bash /etc/cont-init.d/11-version /config/aria2.conf /config/setting.conf 2>&1)
     [[ "${out}" == *"完成任务自动移动: [启用]"* ]] || die '横幅应识别 CRLF 配置值'
-    assert '合并 CRLF 配置' SED_CONF
+    assert '合并 CRLF 配置' aria2-helper upgrade
     assert '保留 CRLF 中的用户值' grep -Fxq move-task=true /config/setting.conf
     if grep -q $'\r' /config/setting.conf; then die '合并后的配置不应残留 CR'; fi
 }

@@ -11,6 +11,7 @@
 #   触发面较窄（任务命名撞车 + 用户保留旧副本），用户遇到时可临时设 RRT=false 绕开。
 
 . "$(dirname "${BASH_SOURCE[0]}")/lib/event.sh"
+LOAD_CONF || exit 1
 
 INIT_EVENT completed "$@"  # 初始化路径（目标目录：completed，用于检查是否已存在）
 GUARD_EVENT                 # 磁力/无效任务跳过；路径错误退出

@@ -74,7 +74,7 @@ docker run -d --name aria2 --restart unless-stopped \
 
 ## 文件整理与回收站
 
-编辑 [`/config/setting.conf`](../root/aria2/conf/setting.conf) 中已有的选项。下一次任务事件会读取新值，无需重启。这些选项不能用环境变量设置。
+编辑 [`/config/setting.conf`](../root/aria2/conf/setting.conf) 中已有的选项。下一次任务事件会读取新值，无需重启。这些选项不能用环境变量设置。请使用 UTF-8 保存，支持 CRLF 行尾。每个选项只写一行。重复的已知选项会导致配置升级失败并保留原文件，事件处理暂停，修正后下一次事件重新读取。
 
 | 选项和默认值 | 如何使用 |
 | --- | --- |

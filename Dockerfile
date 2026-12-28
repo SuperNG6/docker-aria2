@@ -3,6 +3,25 @@ ARG ALPINE_VERSION=3.25.1
 FROM superng6/alpine:${ALPINE_VERSION} AS base-s6v2
 FROM superng6/alpine:${ALPINE_VERSION}-s6v3 AS base-s6v3
 
+# 在构建机上交叉编译，避免 ARMv7 依赖目标平台的 Rust 工具链镜像。
+FROM --platform=$BUILDPLATFORM rust:1.90-alpine AS helper
+ARG TARGETARCH
+ARG TARGETVARIANT
+WORKDIR /build
+COPY Cargo.toml Cargo.lock ./
+COPY src/ src/
+COPY root/aria2/conf/setting.conf root/aria2/conf/setting.conf
+RUN case "$TARGETARCH/$TARGETVARIANT" in \
+        amd64/) target=x86_64-unknown-linux-musl ;; \
+        arm64/*) target=aarch64-unknown-linux-musl ;; \
+        arm/v7) target=armv7-unknown-linux-musleabihf ;; \
+        386/) target=i686-unknown-linux-musl ;; \
+        *) exit 1 ;; \
+    esac \
+    && rustup target add "$target" \
+    && RUSTFLAGS="-C linker=rust-lld" cargo build --release --locked --target "$target" \
+    && cp "target/$target/release/aria2-helper" /aria2-helper
+
 FROM base-${S6_VERSION} AS builder
 
 RUN case "$(uname -m)" in \
@@ -51,6 +70,7 @@ ENV TZ=Asia/Shanghai UT=true SECRET=yourtoken CACHE=128M QUIET=true \
 ENV A2B=${A2B_DEFAULT}
 
 COPY root/ /
+COPY --from=helper --chmod=755 /aria2-helper /usr/local/bin/aria2-helper
 COPY --from=builder /tmp/index.html       /www/index.html
 COPY --from=builder /tmp/ariang.ver       /tmp/ariang.ver
 COPY --from=builder /tmp/aria2c /usr/local/bin/aria2c

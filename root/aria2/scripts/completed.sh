@@ -16,6 +16,7 @@
 #   CHECK_TORRENT 留在前台：.torrent 单文件操作毫秒级，串行避免与 RRT 路径竞争。
 
 . "$(dirname "${BASH_SOURCE[0]}")/lib/event.sh"
+LOAD_CONF || exit 1
 
 INIT_EVENT completed "$@"  # 初始化路径、RPC 信息（目标目录：completed）
 GUARD_EVENT                 # 磁力/无效任务跳过；路径错误退出
