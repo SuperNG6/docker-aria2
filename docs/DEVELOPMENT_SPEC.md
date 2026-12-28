@@ -75,11 +75,11 @@ RPC 统一经 [`lib/rpc.sh`](../root/aria2/scripts/lib/rpc.sh) 的 `RPC_CALL` �
 
 完成和暂停整理共用 [`MOVE_FILE`](../root/aria2/scripts/lib/files.sh)。完成时 `MOVE=false`、`dmof` 命中或已经在 completed 内，均就地清理控制文件和匹配分片，不做内容过滤。暂停整理强制启用移动，不改变 RPC 任务状态。
 
-[`aria2-helper move-completed`](../src/storage.rs) 只接收经校验的任务路径。先创建目标目录，跨盘时按过滤前完整任务大小检查空间，再调用 GNU mv。hook 通过 `env --default-signal=CHLD` 启动移动程序，避免继承忽略子进程退出通知的状态，否则主文件已移动时 Rust 仍可能收到 ECHILD。失败时尝试 `/downloads/move-failed`。返回三个 NUL 分隔字段，依次为实际落点、主移动错误、回退错误。落点为空或无法读取完整结果时禁止清理。移动成功后在原处处理 `.aria2` 和匹配分片，清理空父目录，最后只在实际落点执行过滤。清理失败不会重试移动。
+[`aria2-helper move-completed`](../src/storage.rs) 只接收经校验的任务路径。在源目录完成内容过滤后才调用该命令。命令先创建目标目录，跨盘时按剩余内容大小检查空间，再调用 GNU mv。hook 通过 `env --default-signal=CHLD` 启动移动程序，避免继承忽略子进程退出通知的状态，否则主文件已移动时 Rust 仍可能收到 ECHILD。失败时尝试 `/downloads/move-failed`。两个目录都以 `Moved` 返回实际路径，原目标失败仍单独记录 ERROR，回退成功记录 INFO。两处都失败才返回 `Failed`。程序向 Shell 输出三个 NUL 分隔字段，依次为实际落点、主移动错误、回退错误。落点为空或无法读取完整结果时保留控制文件和分片，不回滚已完成的过滤。移动成功后在原处处理 `.aria2` 和匹配分片，再清理空父目录。清理失败不会重试移动。
 
 回收站内已有同名条目时，以 `<名称>.<时间戳>` 入站，不覆盖也不视为失败。真正的回收失败按既有策略转永久删除，主文件操作成功后才处理控制文件和匹配分片。已经在回收站内的任务不嵌套移动。
 
-过滤仅在移动后的目录内实际存在多个文件时运行。[`lib/filter.sh`](../root/aria2/scripts/lib/filter.sh) 用同一规则预览与删除，NUL 分隔并去重；全部文件将被匹配时跳过本次过滤和空目录清理。`min-size` 沿用 find 单位写法，但先换算为字节再以 `-size -Nc` 比较，避免 find 按单位向上取整而漏删；无法识别的值只忽略该规则并记日志。种子处理位于 [`lib/torrent.sh`](../root/aria2/scripts/lib/torrent.sh)，仅在推算出的 `.torrent` 存在时按 `TOR` 执行。
+确认需要移动且源目录实际存在多个文件时，按源路径执行一次过滤。回退不重复过滤。[`lib/filter.sh`](../root/aria2/scripts/lib/filter.sh) 用同一规则预览与删除，NUL 分隔并去重；全部文件将被匹配时跳过本次过滤和空目录清理。`min-size` 沿用 find 单位写法，但先换算为字节再以 `-size -Nc` 比较，避免 find 按单位向上取整而漏删；无法识别的值只忽略该规则并记日志。种子处理位于 [`lib/torrent.sh`](../root/aria2/scripts/lib/torrent.sh)，仅在推算出的 `.torrent` 存在时按 `TOR` 执行。
 
 ### 5.1 BT 共享分片
 

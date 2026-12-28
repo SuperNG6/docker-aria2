@@ -53,6 +53,7 @@ move_target_unavailable() {
     MOVE=true
     CF=false
     if MOVE_FILE >/dev/null 2>&1; then die '两处均不可用时不应报告成功'; fi
+    assert '两处都失败时记录回退错误' grep -Fq '[ERROR] [移动回退]' "$MOVE_LOG"
     equal KEEP "$(cat "$task/keep.mp4")" '移动失败保留主任务'
     equal CONTROL "$(cat "$task.aria2")" '移动失败保留控制文件'
     assert '移动失败保留分片' test -f "$dir/$part"

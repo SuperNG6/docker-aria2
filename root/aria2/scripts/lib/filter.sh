@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 文件过滤库：根据 /config/文件过滤.conf 的规则删除不需要的文件
 # 仅在 CF=true（内容过滤启用）且任务目录内确有多个文件时生效
-# 由 files.sh 的 FINISH_TASK 调用
+# 由 files.sh 的 MOVE_FILE 在移动前调用
 
 # 探测任务源路径中的真实文件数。
 # aria2 hook 传入的 FILE_NUM 偶尔与落盘内容不一致，不能用它决定是否过滤。

@@ -7,8 +7,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub enum Placement {
-    Completed(PathBuf),
-    Fallback(PathBuf, String),
+    Moved {
+        path: PathBuf,
+        fallback_reason: Option<String>,
+    },
     Failed(String, String),
 }
 
@@ -49,15 +51,16 @@ fn move_into(source: &Path, dir: &Path) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|e| format!("无法创建目标文件夹: {}（{e}）", dir.display()))?;
     check_space(source, dir).map_err(|e| format!("移动检查失败: {e}"))?;
     // -t 强制目标为目录，建目录失败时不能把任务改名为 move-failed。
-    let status = Command::new("mv")
+    let result = Command::new("mv")
         .args(["-f", "-t"])
         .arg(dir)
         .arg("--")
         .arg(source)
-        .status()
-        .map_err(|e| format!("文件移动失败: {e}"))?;
-    if !status.success() {
-        return Err(format!("文件移动失败: {status}"));
+        .output()
+        .map_err(|e| format!("无法启动 mv: {e}"))?;
+    if !result.status.success() {
+        let detail = String::from_utf8_lossy(&result.stderr);
+        return Err(format!("{} {}", result.status, detail.trim()));
     }
     Ok(())
 }
@@ -67,12 +70,17 @@ fn place(
     fallback: &Path,
     mut attempt: impl FnMut(&Path) -> Result<PathBuf, String>,
 ) -> Placement {
-    match attempt(primary) {
-        Ok(path) => Placement::Completed(path),
+    // 回退只改变落点。两处都无法接收任务才算移动失败。
+    let (path, fallback_reason) = match attempt(primary) {
+        Ok(path) => (path, None),
         Err(reason) => match attempt(fallback) {
-            Ok(path) => Placement::Fallback(path, reason),
-            Err(second) => Placement::Failed(reason, second),
+            Ok(path) => (path, Some(reason)),
+            Err(second) => return Placement::Failed(reason, second),
         },
+    };
+    Placement::Moved {
+        path,
+        fallback_reason,
     }
 }
 
@@ -101,7 +109,9 @@ mod tests {
             assert_eq!(dir, first);
             Ok(dir.join("movie"))
         });
-        assert!(matches!(result, Placement::Completed(path) if path == first.join("movie")));
+        assert!(
+            matches!(result, Placement::Moved {path, fallback_reason: None} if path == first.join("movie"))
+        );
         let result = place(first, second, |dir| {
             if dir == first {
                 Err("primary".into())
@@ -109,7 +119,9 @@ mod tests {
                 Ok(dir.join("movie"))
             }
         });
-        assert!(matches!(result, Placement::Fallback(path,_) if path == second.join("movie")));
+        assert!(
+            matches!(result, Placement::Moved {path, fallback_reason: Some(reason)} if path == second.join("movie") && reason == "primary")
+        );
         let result = place(first, second, |_| Err("failed".into()));
         assert!(matches!(result, Placement::Failed(_, _)));
     }

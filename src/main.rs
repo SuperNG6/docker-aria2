@@ -35,12 +35,14 @@ fn run() -> io::Result<ExitCode> {
                 return Ok(ExitCode::FAILURE);
             };
             match result {
-                Placement::Completed(path) => {
-                    output([path.as_os_str(), OsStr::new(""), OsStr::new("")])?
-                }
-                Placement::Fallback(path, reason) => {
-                    output([path.as_os_str(), OsStr::new(&reason), OsStr::new("")])?
-                }
+                Placement::Moved {
+                    path,
+                    fallback_reason,
+                } => output([
+                    path.as_os_str(),
+                    OsStr::new(fallback_reason.as_deref().unwrap_or_default()),
+                    OsStr::new(""),
+                ])?,
                 Placement::Failed(first, second) => output(["", &first, &second])?,
             }
         }

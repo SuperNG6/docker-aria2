@@ -56,10 +56,10 @@ bash tests/run.sh superng6/aria2:a2b-latest-s6v3 a2b
 | `selected` | BT 只选第一个文件 | 移动选中内容，源和目标均无分片目录 |
 | `parts-no-move` | BT 只选第一个文件，关闭自动移动 | 完成后清理共享分片，保留原处的下载内容 |
 | `single-bt` | 自定义目录、尾斜杠、单文件 BT，再从 completed 续种 | 只移动单文件，分类目录其他内容保留；续种完成后不嵌套移动 |
-| `cross-device` | completed 挂载为独立 tmpfs | 真实跨文件系统移动后内容完整、所有者正确 |
-| `move-failure` | completed 对 abc 不可写 | 原任务完整移动至 move-failed 并记录原因 |
+| `cross-device` | 目标 tmpfs 为 32 MiB，源含待过滤的 40 MiB 文件 | 按源路径过滤后通过空间检查，跨盘移动保留内容与所有者，不触发回退 |
+| `move-failure` | completed 对 abc 不可写 | 原任务完整移动至 move-failed，先记录原目标移动失败，再记录回退成功的实际路径 |
 | `repeat` | completed 中已有相同任务目录 | 新任务被取消，旧副本保持完整 |
-| `pause-failure` | 启用暂停整理和内容过滤，两个目标均不可写 | 主文件、待过滤文件、控制文件和有效分片均留在原处 |
+| `pause-failure` | 启用暂停整理和内容过滤，两个目标均不可写 | 已命中的文件被过滤，剩余文件、控制文件和有效分片留在原处 |
 | `pause-move` | 暂停→恢复→再暂停并保持暂停 | 延迟后只移动一次，内容完整，清理旧控制文件及匹配分片，其他分片保留，任务仍暂停，不记录移动失败 |
 | `pause-disable` / `pause-resume` | hook 等待期间关闭功能或恢复任务 | 整个观察窗口内原文件与控制文件保留 |
 | `recycle` / `delete` | RPC 删除活动任务 | 按配置回收或删除，记录结果，不触碰无关文件 |

@@ -123,16 +123,6 @@ RM_ARIA2() {
 FINISH_TASK() {
     RM_ARIA2 || :
     HANDLE_BT_PARTS
-    [[ -n ${1:-} ]] || return 0
-    PRUNE_EMPTY_PARENTS
-    if [[ $CF == true ]]; then
-        # 过滤只作用于实际落点。控制文件、分片和空父目录仍按原路径处理。
-        local SOURCE_PATH="$1"
-        LOAD_FILTER_CONF
-        DELETE_EXCLUDE_FILE
-        if (( REAL_FILE_NUM > 1 )); then DELETE_EMPTY_DIR; fi
-    fi
-    return 0
 }
 
 # 完成和暂停整理只在是否启用移动上有区别。暂停入口在确认任务仍暂停后强制开启。
@@ -156,14 +146,21 @@ MOVE_FILE() {
 
     TASK_TYPE="移动任务文件"
     TASK_INFO
+    # 先按源路径过滤，让空间检查和跨盘复制只处理保留下来的内容。
+    if [[ $CF == true ]]; then
+        LOAD_FILTER_CONF
+        DELETE_EXCLUDE_FILE
+        if (( REAL_FILE_NUM > 1 )); then DELETE_EMPTY_DIR; fi
+    fi
     log_line INFO 移动准备 "开始移动该任务文件到: ${TARGET_PATH}"
     # aria2c 的 hook 可继承被忽略的 SIGCHLD。恢复默认处理，否则 Rust 等不到 mv 的退出状态。
     if ! READ_HELPER 3 result env --default-signal=CHLD aria2-helper move-completed "$SOURCE_PATH"; then
         log_line ERROR 文件移动 "无法确认移动结果，跳过清理: $SOURCE_PATH"
         return 1
     fi
+    # 分别报告每次尝试的结果，是否清理只看最终有没有落点。
     if [[ -n ${result[1]} ]]; then
-        log_line ERROR 文件移动 "${result[1]} 源: $SOURCE_PATH -> $TARGET_PATH"
+        log_line ERROR 文件移动 "文件移动失败: $SOURCE_PATH -> $TARGET_PATH（${result[1]}）"
     fi
     if [[ -z ${result[0]} ]]; then
         log_line ERROR 移动回退 "移动到 $DOWNLOAD_PATH/move-failed 依然失败: $SOURCE_PATH（${result[2]}）"
@@ -173,7 +170,8 @@ MOVE_FILE() {
     else
         log_line INFO 文件移动 "已移动文件至目标文件夹: $SOURCE_PATH -> ${result[0]}"
     fi
-    FINISH_TASK "${result[0]}"
+    FINISH_TASK
+    PRUNE_EMPTY_PARENTS
 }
 
 # 彻底删除任务文件（RMTASK=delete 时由 stop.sh 调用）

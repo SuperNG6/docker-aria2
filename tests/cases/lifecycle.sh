@@ -64,9 +64,9 @@ bt_completion() {
             assert '过滤删除记录包含时间戳和级别' grep -Eq \
                 '^[0-9]{4}/[0-9]{2}/[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2} \[INFO\] \[文件过滤\] .*remove\.txt' /config/logs/文件过滤日志.log
             absent /downloads/completed/fixture-task/empty
-            assert '记录空目录清理' grep -Fq '[INFO] [空目录清理] 已过滤删除: /downloads/completed/fixture-task/empty' /config/logs/文件过滤日志.log
+            assert '记录空目录清理' grep -Fq '[INFO] [空目录清理] 已过滤删除: /downloads/fixture-task/empty' /config/logs/文件过滤日志.log
             assert '删不掉的文件随任务保留' test -f /downloads/completed/fixture-task/locked/blocked.txt
-            assert '过滤失败单独留档' grep -Fq '[ERROR] [文件过滤] 过滤删除失败: /downloads/completed/fixture-task/locked/blocked.txt' /config/logs/文件过滤日志.log ;;
+            assert '过滤失败单独留档' grep -Fq '[ERROR] [文件过滤] 过滤删除失败: /downloads/fixture-task/locked/blocked.txt' /config/logs/文件过滤日志.log ;;
         filter-all)
             same_file "${TESTS}/fixtures/remove.txt" /downloads/completed/fixture-task/remove.txt
             assert '保护时不清理空目录' test -d /downloads/completed/fixture-task/empty
@@ -102,6 +102,10 @@ move_storage() {
     if [ "${mode}" = cross-device ]; then
         [ "$(stat -c %d /downloads)" != "$(stat -c %d /downloads/completed)" ] \
             || die '夹具错误：目标必须位于不同文件系统'
+        # 过滤前超过 32 MiB 的目标卷容量，只有先按源路径过滤才能通过空间检查。
+        setting content-filter true
+        truncate -s 40M /downloads/fixture-task/discard.bin
+        printf 'exclude-file-regex=^/downloads/fixture-task/discard[.]bin$\n' > /config/文件过滤.conf
         destination=/downloads/completed/fixture-task
     else
         chmod a-w /downloads/completed
@@ -114,9 +118,16 @@ move_storage() {
     same_file "${TESTS}/fixtures/remove.txt" "${destination}/remove.txt"
     absent /downloads/fixture-task
     owner_is_abc "${destination}/keep.mp4"
+    if [ "${mode}" = cross-device ]; then
+        absent "$destination/discard.bin"
+        absent /downloads/move-failed/fixture-task
+        assert '按源路径过滤大文件' grep -Fq '已过滤删除: /downloads/fixture-task/discard.bin' /config/logs/文件过滤日志.log
+    fi
     if [ "${mode}" = move-failure ]; then
-        assert '记录失败和回退' grep -Fq '文件移动失败' /config/logs/move.log
-        assert '记录 move-failed 位置' grep -Fq /downloads/move-failed /config/logs/move.log
+        eventually 15 '移动回退完成' hook_idle
+        assert '原目标失败记录源和目标' grep -Fq '[ERROR] [文件移动] 文件移动失败: /downloads/fixture-task -> /downloads/completed' /config/logs/move.log
+        assert '回退成功记录实际落点' grep -Fq "[INFO] [移动回退] 已将文件移动至: /downloads/fixture-task -> $destination" /config/logs/move.log
+        if grep -Fq '[ERROR] [移动回退]' /config/logs/move.log; then die '回退成功不应报告回退失败'; fi
     fi
 }
 repeat_task() {
@@ -144,7 +155,7 @@ pause_task() {
     cp /downloads/fixture-task/remove.txt /tmp/paused-remove
     case "${mode}" in
         pause-failure)
-            # 两个落点都不可写时，连原本会被内容过滤命中的文件也必须留下。
+            # 移动失败不撤销过滤，控制文件和分片仍需保留。
             hash=$(torrent_hash multi) || die '读取暂停任务哈希失败'
             mkdir -p "$dir" /downloads/move-failed
             printf 'aria2-parts/1 %s.2 5 7 16384\nDATA' "$hash" > "$dir/$hash.2"
@@ -153,10 +164,11 @@ pause_task() {
             printf 'exclude-file=txt\n' > /config/文件过滤.conf
             eventually 50 '回退也失败' grep -Fq '依然失败' /config/logs/move.log
             eventually 15 '暂停整理退出' hook_idle
-            assert '保留暂停文件与控制文件' pause_files_preserved
+            assert '保留控制文件' test -f /downloads/fixture-task.aria2
+            absent /downloads/completed/fixture-task
             assert '保留本任务分片' test -f "$dir/$hash.2"
             same_file /tmp/paused-keep /downloads/fixture-task/keep.mp4
-            same_file /tmp/paused-remove /downloads/fixture-task/remove.txt
+            absent /downloads/fixture-task/remove.txt
             absent /downloads/move-failed/fixture-task ;;
         pause-move)
             # 暂停→恢复→再暂停：两个等待中的 hook 只能移动一次，后到的不得报移动失败
