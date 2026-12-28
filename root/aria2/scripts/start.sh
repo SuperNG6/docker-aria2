@@ -24,7 +24,6 @@ if [ "${RRT}" = "true" ] && [ -d "${COMPLETED_DIR}" ] && [ "${TASK_STATUS}" != "
     log_line WARNING 重复任务检测 "发现目标文件夹已存在当前任务 ${COMPLETED_DIR}"
     log_line WARNING 重复任务检测 "正在删除该任务，并清除相关文件... ${SOURCE_PATH}"
     CHECK_TORRENT
-    RM_ARIA2
     if ! REMOVE_SOURCE_PATH; then
         log_line ERROR 重复任务清理 "重复任务文件删除失败: ${SOURCE_PATH}"
         exit 1

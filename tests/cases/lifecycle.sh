@@ -54,6 +54,7 @@ bt_completion() {
         return
     fi
     eventually 15 'BT 完成移动' test -f /downloads/completed/fixture-task/keep.mp4
+    eventually 15 'BT 移动后清理完成' hook_idle
     same_file "${TESTS}/fixtures/keep.mp4" /downloads/completed/fixture-task/keep.mp4
     absent /downloads/fixture-task
     owner_is_abc /downloads/completed/fixture-task/keep.mp4
@@ -63,9 +64,9 @@ bt_completion() {
             assert '过滤删除记录包含时间戳和级别' grep -Eq \
                 '^[0-9]{4}/[0-9]{2}/[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2} \[INFO\] \[文件过滤\] .*remove\.txt' /config/logs/文件过滤日志.log
             absent /downloads/completed/fixture-task/empty
-            assert '记录空目录清理' grep -Fq '[INFO] [空目录清理] 已过滤删除: /downloads/fixture-task/empty' /config/logs/文件过滤日志.log
+            assert '记录空目录清理' grep -Fq '[INFO] [空目录清理] 已过滤删除: /downloads/completed/fixture-task/empty' /config/logs/文件过滤日志.log
             assert '删不掉的文件随任务保留' test -f /downloads/completed/fixture-task/locked/blocked.txt
-            assert '过滤失败单独留档' grep -Fq '[ERROR] [文件过滤] 过滤删除失败: /downloads/fixture-task/locked/blocked.txt' /config/logs/文件过滤日志.log ;;
+            assert '过滤失败单独留档' grep -Fq '[ERROR] [文件过滤] 过滤删除失败: /downloads/completed/fixture-task/locked/blocked.txt' /config/logs/文件过滤日志.log ;;
         filter-all)
             same_file "${TESTS}/fixtures/remove.txt" /downloads/completed/fixture-task/remove.txt
             assert '保护时不清理空目录' test -d /downloads/completed/fixture-task/empty
@@ -130,7 +131,7 @@ repeat_task() {
     equal OLD "$(cat /downloads/completed/fixture-task/old)" '已有副本完整'
 }
 pause_task() {
-    local mode=$1 gid
+    local mode=$1 gid hash dir=/downloads/fixture-task.aria2.parts
     setting move-paused-task true
     gid=$(add_torrent multi) || die '暂停任务添加失败'
     wait_status "${gid}" active
@@ -142,18 +143,40 @@ pause_task() {
     cp /downloads/fixture-task/keep.mp4 /tmp/paused-keep
     cp /downloads/fixture-task/remove.txt /tmp/paused-remove
     case "${mode}" in
+        pause-failure)
+            # 两个落点都不可写时，连原本会被内容过滤命中的文件也必须留下。
+            hash=$(torrent_hash multi) || die '读取暂停任务哈希失败'
+            mkdir -p "$dir" /downloads/move-failed
+            printf 'aria2-parts/1 %s.2 5 7 16384\nDATA' "$hash" > "$dir/$hash.2"
+            chmod a-w /downloads/completed /downloads/move-failed
+            setting content-filter true
+            printf 'exclude-file=txt\n' > /config/文件过滤.conf
+            eventually 50 '回退也失败' grep -Fq '依然失败' /config/logs/move.log
+            eventually 15 '暂停整理退出' hook_idle
+            assert '保留暂停文件与控制文件' pause_files_preserved
+            assert '保留本任务分片' test -f "$dir/$hash.2"
+            same_file /tmp/paused-keep /downloads/fixture-task/keep.mp4
+            same_file /tmp/paused-remove /downloads/fixture-task/remove.txt
+            absent /downloads/move-failed/fixture-task ;;
         pause-move)
             # 暂停→恢复→再暂停：两个等待中的 hook 只能移动一次，后到的不得报移动失败
             rpc aria2.unpause "[\"${gid}\"]" >/dev/null
             wait_status "${gid}" active
             rpc aria2.pause "[\"${gid}\"]" >/dev/null
             wait_status "${gid}" paused
+            hash=$(torrent_hash multi) || die '读取暂停任务哈希失败'
+            mkdir -p "$dir"
+            printf 'aria2-parts/1 %s.2 5 7 16384\nDATA' "$hash" > "$dir/$hash.2"
+            printf KEEP > "$dir/other"
             eventually 50 '暂停后移动' test -f /downloads/completed/fixture-task/keep.mp4
             eventually 40 '暂停 hook 全部退出' hook_idle
             same_file /tmp/paused-keep /downloads/completed/fixture-task/keep.mp4
             same_file /tmp/paused-remove /downloads/completed/fixture-task/remove.txt
             absent /downloads/fixture-task
             absent /downloads/fixture-task.aria2
+            absent "$dir/$hash.2"
+            equal KEEP "$(cat "$dir/other")" '暂停整理不触碰其他分片'
+            wait_status "$gid" paused
             if grep -q ERROR /config/logs/move.log; then die "重复的暂停 hook 不应记录移动失败: $(cat /config/logs/move.log)"; fi ;;
         pause-disable|pause-resume)
             if [ "${mode}" = pause-disable ]; then
@@ -324,6 +347,7 @@ complex_bt() {
     gid=$(add_torrent complex '{"check-integrity":"true"}') || die '复杂路径 BT 添加失败'
     wait_status "${gid}" complete
     eventually 15 '复杂路径移动' test -f "${root}/Season 2/第01集.mkv"
+    eventually 15 '复杂路径过滤完成' hook_idle
     equal EPISODE1 "$(cat "${root}/Season 1/第01集 [1080p].mkv")" '第一季内容完整'
     equal EPISODE2 "$(cat "${root}/Season 2/第01集.mkv")" '第二季内容完整'
     absent "${root}/Season 1/Extras"

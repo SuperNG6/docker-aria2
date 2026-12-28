@@ -5,7 +5,7 @@
 _LIB="$(dirname "${BASH_SOURCE[0]}")"
 . "${_LIB}/log.sh"     # 统一日志与任务信息
 . "${_LIB}/config.sh"
-. "${_LIB}/files.sh"   # RM_ARIA2、CLEAN_UP、MOVE_FILE、DELETE_FILE、MOVE_RECYCLE
+. "${_LIB}/files.sh"   # RM_ARIA2、FINISH_TASK、MOVE_FILE、DELETE_FILE、MOVE_RECYCLE
 . "${_LIB}/filter.sh"  # LOAD_FILTER_CONF、DELETE_EXCLUDE_FILE、DELETE_EMPTY_DIR
 . "${_LIB}/torrent.sh" # HANDLE_TORRENT、CHECK_TORRENT
 . "${_LIB}/rpc.sh"     # GET_RPC_INFO 及所有 RPC 子函数
@@ -24,7 +24,7 @@ GET_BASE_PATH() {
 # Rust 统一校验任务范围，整组字段返回成功才更新事件上下文。
 GET_FINAL_PATH() {
     local -a paths
-    if ! READ_HELPER 6 paths resolve "$DOWNLOAD_DIR" "$FILE_PATH" "$FILE_NUM" "$INFO_HASH" "$TARGET_DIR"; then
+    if ! READ_HELPER 6 paths aria2-helper resolve "$DOWNLOAD_DIR" "$FILE_PATH" "$FILE_NUM" "$INFO_HASH" "$TARGET_DIR"; then
         GET_PATH_INFO=error
         return 1
     fi

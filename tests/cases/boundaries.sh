@@ -34,19 +34,32 @@ config_copy_failure() {
 }
 
 move_target_unavailable() {
-    # 目标目录无法创建（/proc 下不可建目录）时应直接走 move-failed，并记录真实原因，
+    # 用普通文件阻挡目标目录和回退目录，先观察两次移动都失败，再解除回退目录限制，
     # 不能因 stat 取不到目标设备号而误报磁盘空间不足。
     local task="${TEST_ROOT}/fallback-task" output
     assert '创建移动夹具' mkdir -p "${task}"
     assert '写入移动夹具' bash -c 'printf KEEP > "$1"' bash "${task}/keep.mp4"
     SOURCE_PATH="${task}"
-    TARGET_PATH=/proc/aria2-test-unavailable/category
+    TARGET_PATH=/downloads/completed/${TEST_ROOT##*/}
+    local INFO_HASH=0123456789abcdef0123456789abcdef01234567
+    local dir="$task.aria2.parts" part="$INFO_HASH.2"
+    assert '阻止创建目标和回退目录' touch "$TARGET_PATH" /downloads/move-failed
+    mkdir "$dir"
+    printf 'aria2-parts/1 %s 0 8192 16384\nDATA' "$part" > "$dir/$part"
+    printf CONTROL > "$task.aria2"
     DOWNLOAD_DIR=/downloads
     FILE_PATH="${task}/keep.mp4"
     FILE_NUM=2
     MOVE=true
     CF=false
-    output=$(MOVE_FILE 2>&1)
+    if MOVE_FILE >/dev/null 2>&1; then die '两处均不可用时不应报告成功'; fi
+    equal KEEP "$(cat "$task/keep.mp4")" '移动失败保留主任务'
+    equal CONTROL "$(cat "$task.aria2")" '移动失败保留控制文件'
+    assert '移动失败保留分片' test -f "$dir/$part"
+    assert '移除回退阻挡文件' rm /downloads/move-failed
+    output=$(MOVE_FILE 2>&1) || die '回退移动应成功'
+    absent "$task.aria2"
+    absent "$dir"
     equal KEEP "$(cat /downloads/move-failed/fallback-task/keep.mp4)" '任务移入 move-failed'
     absent "${task}"
     assert '记录目标目录无法创建' grep -Fq '无法创建目标文件夹' "${MOVE_LOG}"

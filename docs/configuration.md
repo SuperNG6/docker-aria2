@@ -81,7 +81,7 @@ docker run -d --name aria2 --restart unless-stopped \
 | `move-task=false` | 设为 `true` 后按原目录结构移入 `/downloads/completed`。选 `dmof` 可跳过下载根目录下的单文件任务。 |
 | `remove-task=rmaria` | 默认仅清理控制文件并保留下载内容。`recycle` 移入 `/downloads/recycle`，`delete` 永久删除内容。 |
 | `remove-repeat-task=true` | 若完成目录中已有同名文件夹，清理新任务文件并尝试取消新任务。子目录中的单文件 BT 任务也参与检测。 |
-| `move-paused-task=false` | 开启后，暂停 30 秒仍未恢复的任务会移入完成目录，文件可能不完整。 |
+| `move-paused-task=false` | 开启后，暂停 30 秒仍未恢复就按完成任务整理，即使 `move-task=false` 也会移动。文件可能不完整，成功后清理控制文件和匹配分片，原路径可能无法续传。 |
 | `handle-torrent=backup-rename` | 默认重命名并备份磁力生成的种子到 `/config/backup-torrent`。也可选 `retain`、`delete`、`backup` 或 `rename`。需启用 `SMD`，不处理上传的种子。 |
 | `content-filter=false` | 开启后在移动过程中按规则删除文件。 |
 | `delete-empty-dir=true` | 在内容过滤后清理空目录。 |
@@ -93,7 +93,7 @@ docker run -d --name aria2 --restart unless-stopped \
 - **下载前**，在 AriaNg 新建 BT 或磁力任务时按大小筛选，也可以在任务列表展开目录逐个勾选。
 - **下载后**，先编辑 [`/config/文件过滤.conf`](../root/aria2/conf/文件过滤.conf)，再开启 `move-task=true` 和 `content-filter=true`。例如 `exclude-file=html|url|lnk` 会删除对应扩展名的文件。还可按大小、关键词或正则筛选。
 
-过滤只在源目录实际包含多个文件时执行。如果规则会删光任务文件，本次过滤和空目录清理都会跳过。暂停后移动也会触发过滤。
+过滤只在移动成功后的目录实际包含多个文件时执行。完整路径正则匹配移动后的路径（包括 `completed` 或 `move-failed`），升级时请检查限定旧路径的规则。如果规则会删光任务文件，本次过滤和空目录清理都会跳过。暂停后移动也会触发过滤。
 
 ## 下载核心
 
@@ -111,7 +111,7 @@ docker run -d --name aria2 --restart unless-stopped \
 | HTTP 重试 | `max-tries=10`，`retry-wait=10`，四个 `retry-on-*` 开关均开启 | 400、403、406、429 等响应触发延迟重试，含首次请求最多尝试 10 次。若希望永久拒绝尽快失败，关闭对应开关并关闭 `retry-on-unknown`。 |
 | HTTP 请求头 | `http-want-digest=false` | 默认不主动发送 Want-Digest。 |
 
-**下载和做种期间请保留同级的 `<任务名>.aria2.parts/`。** 其中的共享分片用于续传、校验和做种。默认停止策略 `rmaria` 保留这些分片。任务完成后（启用做种时等到做种结束），脚本会删除本任务的有效分片，并移除清空的分片目录，即使关闭自动移动也一样。回收或删除任务时，脚本只处理与当前种子匹配的分片。目标重名或移动失败时，原分片会保留并记录警告。即时清理的文件保护范围仅限核心的取消勾选操作，用户开启的内容过滤和删除任务仍按 `setting.conf` 执行。
+**下载和做种期间请保留同级的 `<任务名>.aria2.parts/`。** 其中的共享分片用于续传、校验和做种。默认停止策略 `rmaria` 保留这些分片。完成（做种结束）或暂停整理时，先移动任务，移入 `completed` 或 `move-failed` 后才清理原处的 `.aria2` 和有效分片。两处都失败时脚本不清理、不执行过滤。正常完成但无需移动时仍会就地清理。回收或删除任务时，脚本只处理与当前种子匹配的分片。目标重名或移动失败时，原分片会保留并记录警告。即时清理的文件保护范围仅限核心的取消勾选操作，用户开启的内容过滤和删除任务仍按 `setting.conf` 执行。
 
 开发版配合 [AriaNg 2.3.0](https://github.com/SuperNG6/AriaNg/releases/tag/2.3.0) 或更新版本，可在「BitTorrent 设置」中为新任务选择保留文件、完成后删除或取消选择时立即清理。小文件过滤沿用任务的清理模式。全局变更只影响之后创建的任务。新建任务时也可以单独填写 Tracker 代理地址。HTTP 设置支持超过 16 路连接、`256K` 分片和扩展重试。
 

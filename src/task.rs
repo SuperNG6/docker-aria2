@@ -26,6 +26,18 @@ fn normalize(path: &Path) -> Option<PathBuf> {
 pub struct TaskPath(PathBuf);
 
 impl TaskPath {
+    pub fn as_path(&self) -> &Path {
+        &self.0
+    }
+    pub fn target_dir(&self, target_root: &Path) -> Option<PathBuf> {
+        let parent = self.0.strip_prefix(ROOT).ok()?.parent()?;
+        let mut target = target_root.to_owned();
+        if !parent.as_os_str().is_empty() {
+            target.push(parent);
+        }
+        Some(target)
+    }
+
     pub fn new(path: &Path) -> Option<Self> {
         let path = normalize(path)?;
         let relative = path.strip_prefix(ROOT).ok()?;
@@ -71,11 +83,7 @@ impl Task {
         let folder = count > 1 || (bt && first.parent()? != dir);
         let path = if folder { dir.join(top) } else { first.clone() };
         let source = TaskPath::new(&path)?;
-        let parent = source.0.strip_prefix(ROOT).ok()?.parent()?;
-        let mut target = target_root.to_owned();
-        if !parent.as_os_str().is_empty() {
-            target.push(parent);
-        }
+        let target = source.target_dir(target_root)?;
         let name = path.file_name()?;
         let completed_dir = folder.then(|| target.join(name));
         // 沿用 Bash 的去扩展名规则，包括以点开头的文件。

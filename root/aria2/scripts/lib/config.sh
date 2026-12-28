@@ -7,7 +7,7 @@ READ_HELPER() {
     local expected=$1 fd pid
     local -n fields=$2
     shift 2
-    exec {fd}< <(aria2-helper "$@") || return 1
+    exec {fd}< <("$@") || return 1
     pid=$!
     mapfile -d '' -t fields <&"$fd"
     exec {fd}<&-
@@ -16,7 +16,7 @@ READ_HELPER() {
 
 LOAD_CONF() {
     local -a values
-    if ! READ_HELPER 7 values settings "$SETTING_CONF"; then
+    if ! READ_HELPER 7 values aria2-helper settings "$SETTING_CONF"; then
         log_line ERROR 配置 "无法读取配置: $SETTING_CONF"
         return 1
     fi

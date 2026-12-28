@@ -13,7 +13,7 @@
 | [`root/etc/services.d/`](../root/etc/services.d) | s6 监管 aria2c、WebUI 和可选 aria2b |
 | [`root/aria2/conf/`](../root/aria2/conf) | 首次启动的 aria2、行为、过滤及 cron 模板 |
 | [`root/aria2/scripts/`](../root/aria2/scripts) | 四个事件入口及 `lib/` 公共函数 |
-| [`src/`](../src) | Rust 入口、行为配置加载与升级、任务路径计算和保护，见 [开发规范](RUST_DEVELOPMENT.md) 与 [设计](RUST_DESIGN.md) |
+| [`src/`](../src) | Rust 入口、行为配置加载与升级、任务路径保护、完成和暂停整理的主文件移动与回退，见 [开发规范](RUST_DEVELOPMENT.md) 与 [设计](RUST_DESIGN.md) |
 | [`tests/`](../tests) | Bash 静态检查、库测试、真实容器场景及变异验证 |
 
 ## 2. 构建产物与依赖
@@ -64,7 +64,7 @@ RPC 统一经 [`lib/rpc.sh`](../root/aria2/scripts/lib/rpc.sh) 的 `RPC_CALL` �
 
 `aria2-helper resolve` 接收下载目录、首个文件、文件数、infoHash 和目标根，按顺序返回规范化目录、首个文件、任务源、目标目录、任务名及去重目录。路径和配置字段用 NUL 分隔，Shell 检查字段数量和退出码。文件操作前的 `check-source` 与 resolve 共用 TaskPath 词法检查，不解析软链接。
 
-路径规则是删除和移动的安全边界：多文件任务，以及位于任务下载目录子目录中的 BT 任务，取首层任务目录整体处理；单文件 HTTP/FTP 和根目录单文件 BT 只处理文件本身，以保留共享分类目录中的其他文件。目标保留 `/downloads` 内相对路径。源路径移走或删除后，`PRUNE_EMPTY_PARENTS` 用 `rmdir` 逐级清理已变空的父目录，止于任务下载目录；停止路径因此先删 `.aria2` 再处理文件。若 aria2 恰在 `mkdir` 与打开文件之间启动同目录的新任务，`rmdir` 有极小窗口与之竞争，这是已接受的取舍。规范化后拒绝 `/downloads` 根目录、其外部路径，以及 `completed`、`recycle`、`move-failed` 三个共享目录本身。只有文件夹任务计算 `COMPLETED_DIR`，用于开始事件的去重。
+路径规则是删除和移动的安全边界：多文件任务，以及位于任务下载目录子目录中的 BT 任务，取首层任务目录整体处理；单文件 HTTP/FTP 和根目录单文件 BT 只处理文件本身，以保留共享分类目录中的其他文件。目标保留 `/downloads` 内相对路径。源路径移走或删除后，`PRUNE_EMPTY_PARENTS` 用 `rmdir` 逐级清理已变空的父目录，止于任务下载目录；主文件移动或删除成功后先处理同级控制文件与分片，再清理空父目录。若 aria2 恰在 `mkdir` 与打开文件之间启动同目录的新任务，`rmdir` 有极小窗口与之竞争，这是已接受的取舍。规范化后拒绝 `/downloads` 根目录、其外部路径，以及 `completed`、`recycle`、`move-failed` 三个共享目录本身。只有文件夹任务计算 `COMPLETED_DIR`，用于开始事件的去重。
 
 | 入口 | 主要分支 |
 | --- | --- |
@@ -73,11 +73,17 @@ RPC 统一经 [`lib/rpc.sh`](../root/aria2/scripts/lib/rpc.sh) 的 `RPC_CALL` �
 | `stop.sh` | 源路径已不存在时（如 `start.sh` 去重已删除）只清理残留的 `.aria2`（状态为 error 时不清理）后结束。源文件存在且状态非 error 时，按 `RMTASK` 保留内容、回收或删除；三种已知模式均处理可用的元数据种子并清理 `.aria2`，未知值全部不处理。aria2 仅在活动任务停止时调用本 hook，删除已暂停任务和 `removeDownloadResult` 不会触发。 |
 | `completed.sh` | `MOVE_FILE` 后台处理大文件移动，种子操作在前台；等待 BT 做种结束后的 complete 事件。 |
 
-[`lib/files.sh`](../root/aria2/scripts/lib/files.sh) 在 `MOVE=false` 或 `dmof` 跳过移动时只清理 `.aria2`；任务源路径本就位于 completed（或停止时位于 recycle）内时视为已就位，不再嵌套移动；真正移动时先执行 `CLEAN_UP`，再仅对跨文件系统移动比较源大小与目标可用空间。目标目录无法创建、空间不足或主移动失败时尝试 `/downloads/move-failed`。回收站内已有同名条目时，以 `<名称>.<时间戳>` 入站，不覆盖也不视为失败；其他原因的回收站移动失败转永久删除。完成后移动的 `mv -f` 可能覆盖同名文件，遇到同名非空目录则可能失败。过滤仅在任务源路径内实际存在多个文件、且进入移动清理流程时运行，暂停 hook 强制移动时也会运行：[`lib/filter.sh`](../root/aria2/scripts/lib/filter.sh) 用同一规则预览与删除，NUL 分隔并去重；全部文件将被匹配时跳过本次过滤和空目录清理。`min-size` 沿用 find 单位写法，但先换算为字节再以 `-size -Nc` 比较，避免 find 按单位向上取整而漏删；无法识别的值只忽略该规则并记日志。种子处理位于 [`lib/torrent.sh`](../root/aria2/scripts/lib/torrent.sh)，仅在推算出的 `.torrent` 存在时按 `TOR` 执行。
+完成和暂停整理共用 [`MOVE_FILE`](../root/aria2/scripts/lib/files.sh)。完成时 `MOVE=false`、`dmof` 命中或已经在 completed 内，均就地清理控制文件和匹配分片，不做内容过滤。暂停整理强制启用移动，不改变 RPC 任务状态。
+
+[`aria2-helper move-completed`](../src/storage.rs) 只接收经校验的任务路径。先创建目标目录，跨盘时按过滤前完整任务大小检查空间，再调用 GNU mv。hook 通过 `env --default-signal=CHLD` 启动移动程序，避免继承忽略子进程退出通知的状态，否则主文件已移动时 Rust 仍可能收到 ECHILD。失败时尝试 `/downloads/move-failed`。返回三个 NUL 分隔字段，依次为实际落点、主移动错误、回退错误。落点为空或无法读取完整结果时禁止清理。移动成功后在原处处理 `.aria2` 和匹配分片，清理空父目录，最后只在实际落点执行过滤。清理失败不会重试移动。
+
+回收站内已有同名条目时，以 `<名称>.<时间戳>` 入站，不覆盖也不视为失败。真正的回收失败按既有策略转永久删除，主文件操作成功后才处理控制文件和匹配分片。已经在回收站内的任务不嵌套移动。
+
+过滤仅在移动后的目录内实际存在多个文件时运行。[`lib/filter.sh`](../root/aria2/scripts/lib/filter.sh) 用同一规则预览与删除，NUL 分隔并去重；全部文件将被匹配时跳过本次过滤和空目录清理。`min-size` 沿用 find 单位写法，但先换算为字节再以 `-size -Nc` 比较，避免 find 按单位向上取整而漏删；无法识别的值只忽略该规则并记日志。种子处理位于 [`lib/torrent.sh`](../root/aria2/scripts/lib/torrent.sh)，仅在推算出的 `.torrent` 存在时按 `TOR` 执行。
 
 ### 5.1 BT 共享分片
 
-`select-file` 变更由核心处理。活动任务内部重启可再次触发 start，未主动暂停时不依赖 pause hook。不要在 `RM_ARIA2` 中删除共享分片。`completed.sh` 在做种结束后、调用 `MOVE_FILE` 前清理本任务分片，不受移动开关影响。暂停移动不清理分片。回收或删除则在主文件操作成功后处理分片。`HANDLE_BT_PARTS` 检查同级 `<源路径>.aria2.parts/` 中的普通文件，校验 RPC infoHash、正整数索引及匹配的 `aria2-parts/1` 头。跳过软链接、其他任务和未知格式。移动使用最终名称（含回收重名后缀），分片冲突不覆盖。分片移动失败记录警告并保留源，不把已成功的回收转成永久删除。只在处理过匹配项后尝试移除空目录。
+`select-file` 变更由核心处理。活动任务内部重启可再次触发 start，未主动暂停时不依赖 pause hook。不要在 `RM_ARIA2` 中删除共享分片。完成和暂停整理共用 `FINISH_TASK`，在主移动或回退成功后清理本任务有效分片。无需移动的完成任务也会清理。回收或删除则在主文件操作成功后处理分片。`HANDLE_BT_PARTS` 检查同级 `<源路径>.aria2.parts/` 中的普通文件，校验 RPC infoHash、正整数索引及匹配的 `aria2-parts/1` 头。跳过软链接、其他任务和未知格式。移动使用最终名称（含回收重名后缀），分片冲突不覆盖。分片移动失败记录警告并保留源，不把已成功的回收转成永久删除。只在处理过匹配项后尝试移除空目录。
 
 ### 5.2 事件日志
 

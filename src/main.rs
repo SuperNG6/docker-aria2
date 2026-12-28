@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 mod config;
+mod storage;
 mod task;
 
 use std::env;
@@ -25,6 +26,24 @@ fn run() -> io::Result<ExitCode> {
             output(config::Settings::load(path.as_ref())?.fields())?
         }
         [cmd] if cmd == "upgrade" => config::Settings::upgrade(Path::new("/config/setting.conf"))?,
+        [cmd, path] if cmd == "move-completed" => {
+            use storage::Placement;
+            let Some(result) = task::TaskPath::new(path.as_ref())
+                .as_ref()
+                .and_then(storage::complete)
+            else {
+                return Ok(ExitCode::FAILURE);
+            };
+            match result {
+                Placement::Completed(path) => {
+                    output([path.as_os_str(), OsStr::new(""), OsStr::new("")])?
+                }
+                Placement::Fallback(path, reason) => {
+                    output([path.as_os_str(), OsStr::new(&reason), OsStr::new("")])?
+                }
+                Placement::Failed(first, second) => output(["", &first, &second])?,
+            }
+        }
         [cmd, path] if cmd == "check-source" => {
             if task::TaskPath::new(path.as_ref()).is_none() {
                 return Ok(ExitCode::FAILURE);

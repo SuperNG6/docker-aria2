@@ -5,7 +5,7 @@
 # 适用场景：暂停后手动整理文件，且不再恢复该任务
 #
 # ⚠ 重要：MPT=true 会破坏 aria2 的"暂停后恢复"能力
-#    aria2 的恢复依赖原始 --dir 下的文件 + .aria2 控制文件；本脚本删除控制文件并把任务移到
+#    aria2 的恢复依赖原始 --dir 下的文件 + .aria2 控制文件；成功移动后会清理控制文件和匹配分片，任务文件位于
 #    completed 后，后续 resume 找不到文件，会从头下载。
 #    仅在确认"暂停 = 任务终结"语义时启用 MPT=true。
 
@@ -39,8 +39,8 @@ RUN_PAUSE_HOOK() {
     exec 9> "/tmp/aria2-pause-${TASK_GID}.lock"
     flock -n 9 || return 0
     [ -e "${SOURCE_PATH}" ] || return 0
-    MOVE=true   # 强制开启移动（覆盖 setting.conf 中的 move-task 设置）
-    MOVE_FILE
+    # 暂停整理视同完成，移动失败时保留续传数据和种子。
+    MOVE=true MOVE_FILE || return 1
     CHECK_TORRENT
 }
 

@@ -11,7 +11,7 @@ case "${VARIANT}" in standard|a2b) ;; *) echo 'variant 必须为 standard 或 a2
 LIB_CASES=(logs parts filter-rules filter-guard filter-failure paths move-fallback torrent tracker banner config-failure config-crlf)
 [ "${VARIANT}" != a2b ] || LIB_CASES+=(a2b-scheme)
 RUNTIME_CASES=(identity core-proxy core-selection http http-nested complex-bt magnet filter-partial filter-all selected parts-no-move single-bt
-    cross-device move-failure repeat pause-move pause-disable pause-resume recycle delete recycle-failure recycle-conflict peer-complete repeat-active recycle-active
+    cross-device move-failure repeat pause-move pause-failure pause-disable pause-resume recycle delete recycle-failure recycle-conflict peer-complete repeat-active recycle-active
     stop-inactive reserved ownership-root ownership-custom config-upgrade hook-registration rpc-tls)
 # 需要 root 观察 s6 服务的场景
 ROOT_CASES=()
@@ -19,7 +19,7 @@ ROOT_CASES=()
 # 先执行 "<场景>-prepare"，再重启容器，最后断言
 RESTART_CASES=(config-upgrade hook-registration rpc-tls)
 # 含固定等待的慢场景先启动，并行时总耗时由它们决定
-SLOW_CASES=(pause-move pause-disable pause-resume config-upgrade hook-registration rpc-tls)
+SLOW_CASES=(pause-move pause-failure pause-disable pause-resume config-upgrade hook-registration rpc-tls)
 CASES=()
 for c in "${LIB_CASES[@]}"; do CASES+=("lib:${c}"); done
 CASES+=("${RUNTIME_CASES[@]}" "${ROOT_CASES[@]}")

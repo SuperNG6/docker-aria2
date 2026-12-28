@@ -41,7 +41,7 @@ _IN_TARGET_DIR() {
 }
 
 # 分片目录可能属于多个同名种子。仅处理本任务的普通文件，校验核心写入的文件头。
-# 完成事件直接清理，回收和删除则等主文件操作成功。遇到冲突或失败保留原分片，不能触发回收失败的删除退路。
+# 完成、暂停整理、回收和删除都等主文件操作成功。遇到冲突或失败保留原分片，不能触发回收失败的删除退路。
 HANDLE_BT_PARTS() {
     local dir="${SOURCE_PATH}.aria2.parts" dest=${1:-} file name header error matched=false
     [[ ${INFO_HASH:-} =~ ^[0-9a-f]{40}$ && -d $dir && ! -L $dir ]] || return 0
@@ -70,6 +70,7 @@ HANDLE_BT_PARTS() {
 REMOVE_SOURCE_PATH() {
     IS_TASK_SOURCE_PATH "${SOURCE_PATH:-}" || return 1
     rm -rf "${SOURCE_PATH}" || return 1
+    RM_ARIA2 || :
     HANDLE_BT_PARTS
     PRUNE_EMPTY_PARENTS
 }
@@ -81,6 +82,7 @@ MOVE_SOURCE_PATH() {
     mv -f "${SOURCE_PATH}" "${target}" || return 1
     # 只有回收时才搬运分片，避免把清理失败的分片带入完成目录。
     if [[ ${2:-} == recycle ]]; then
+        RM_ARIA2 || :
         HANDLE_BT_PARTS "${final}.aria2.parts"
     fi
     PRUNE_EMPTY_PARENTS
@@ -117,115 +119,61 @@ RM_ARIA2() {
     fi
 }
 
-# 下载完成后的清理：删除 .aria2 控制文件，并按配置过滤不需要的文件
-# CF=true 且任务目录内探测到多个真实文件时才执行内容过滤
-CLEAN_UP() {
-    RM_ARIA2
-    if [ "$CF" = "true" ]; then
+# 仅在移动已成功或确实无需移动时清理。清理失败不能再次触发移动或回退。
+FINISH_TASK() {
+    RM_ARIA2 || :
+    HANDLE_BT_PARTS
+    [[ -n ${1:-} ]] || return 0
+    PRUNE_EMPTY_PARENTS
+    if [[ $CF == true ]]; then
+        # 过滤只作用于实际落点。控制文件、分片和空父目录仍按原路径处理。
+        local SOURCE_PATH="$1"
         LOAD_FILTER_CONF
-        # DELETE_EXCLUDE_FILE 内部探测一次真实文件数，并据此决定是否过滤。
         DELETE_EXCLUDE_FILE
-        [ "${REAL_FILE_NUM}" -gt 1 ] && DELETE_EMPTY_DIR
+        if (( REAL_FILE_NUM > 1 )); then DELETE_EMPTY_DIR; fi
     fi
+    return 0
 }
 
-# 判断源路径与目标路径是否跨磁盘（不同设备号即跨盘）
-# 跨盘 mv 实际是 cp + rm，耗时随文件大小线性增长，需要预先校验目标盘空间
-# 任一路径 stat 失败时返回"不跨盘"：交给随后的 mv 按真实错误失败，
-# 而不是误走空间检查并报"空间不足"
-_IS_CROSS_DEVICE() {
-    local src_dev dst_dev
-    src_dev=$(stat -c %d "$1" 2>/dev/null) && dst_dev=$(stat -c %d "$2" 2>/dev/null) || return 1
-    [ "${src_dev}" != "${dst_dev}" ]
-}
-
-# 检查目标路径所在文件系统的可用空间是否容得下源路径全部数据
-# 返回 0=够；返回 1=不够，并打印 GB 单位的对比 + 写入 MOVE_LOG
-_CHECK_SPACE() {
-    local src=$1 dst=$2 required available required_gb available_gb
-    required=$(du -sb "${src}" | awk '{print $1}')
-    available=$(df --output=avail -B1 "${dst}" | sed '1d')
-    (( available >= required )) && return 0
-    required_gb=$(awk "BEGIN {printf \"%.2f\", ${required}/1024/1024/1024}")
-    available_gb=$(awk "BEGIN {printf \"%.2f\", ${available}/1024/1024/1024}")
-    log_line ERROR 空间检查 "目标磁盘空间不足。需:${required_gb}G 可用:${available_gb}G 源:${src} -> 目标:${dst}"
-    return 1
-}
-
-# 把任务移到 /downloads/move-failed 回退目录
-# 三种情况调用：目标目录无法创建、跨盘前空间不足、主路径 mv 失败
-# 传入 reason 描述会出现在日志前缀，区分调用上下文
-_MOVE_TO_FAILED() {
-    local reason=${1:-}
-    local fail_dir="${DOWNLOAD_PATH}/move-failed"
-    mkdir -p "${fail_dir}"
-    if MOVE_SOURCE_PATH "${fail_dir}"; then
-        log_line INFO 移动回退 "${reason}已将文件移动至: ${SOURCE_PATH} -> ${fail_dir}"
-    else
-        log_line ERROR 移动回退 "移动到 ${fail_dir} 依然失败: ${SOURCE_PATH}"
-        return 1
-    fi
-}
-
-# 将已完成任务移动到目标目录（MOVE 变量控制行为）
-# MOVE=false：不移动，只清理控制文件
-# MOVE=dmof：根目录的单文件任务不移动（防止把散落在 /downloads 的文件误移）
-# MOVE=true 或 dmof（非根目录/多文件）：正常移动
-# 其他值：什么也不做（保留向后兼容，未来扩展新模式不影响当前行为）
-# 跨磁盘移动时先检查目标磁盘剩余空间，不足则移至 /downloads/move-failed
+# 完成和暂停整理只在是否启用移动上有区别。暂停入口在确认任务仍暂停后强制开启。
 MOVE_FILE() {
-    case "${MOVE}" in
-        false)
-            RM_ARIA2
-            return
-            ;;
+    local -a result
+    case "$MOVE" in
+        false) FINISH_TASK; return ;;
         dmof)
-            # 根目录单文件不移动
-            if [ "${DOWNLOAD_DIR}" = "${DOWNLOAD_PATH}" ] && [ "${FILE_NUM}" -eq 1 ]; then
-                RM_ARIA2
+            if [[ $DOWNLOAD_DIR == "$DOWNLOAD_PATH" && $FILE_NUM -eq 1 ]]; then
+                FINISH_TASK
                 return
-            fi
-            ;;
+            fi ;;
         true) ;;
         *) return ;;
     esac
     if _IN_TARGET_DIR; then
-        RM_ARIA2
+        FINISH_TASK
         log_line INFO 移动检查 "任务已位于 ${TARGET_DIR} 内，不再移动: ${SOURCE_PATH}"
         return
     fi
 
     TASK_TYPE="移动任务文件"
     TASK_INFO
-    CLEAN_UP
     log_line INFO 移动准备 "开始移动该任务文件到: ${TARGET_PATH}"
-    # 目标目录建不出来时，stat 取不到设备号会被误判为跨盘，再误报"空间不足"；
-    # 直接按移动失败走 move-failed，日志写明真实原因
-    if ! mkdir -p "${TARGET_PATH}"; then
-        log_line ERROR 文件移动 "无法创建目标文件夹: ${TARGET_PATH}"
-        _MOVE_TO_FAILED "因无法创建目标文件夹，"
+    # aria2c 的 hook 可继承被忽略的 SIGCHLD。恢复默认处理，否则 Rust 等不到 mv 的退出状态。
+    if ! READ_HELPER 3 result env --default-signal=CHLD aria2-helper move-completed "$SOURCE_PATH"; then
+        log_line ERROR 文件移动 "无法确认移动结果，跳过清理: $SOURCE_PATH"
         return 1
     fi
-
-    # 跨盘前先验空间，空间不足走 move-failed 回退避免半成品
-    if _IS_CROSS_DEVICE "${SOURCE_PATH}" "${TARGET_PATH}"; then
-        log_line INFO 移动检查 "检测到跨磁盘移动，正在检查目标磁盘空间..."
-        if ! _CHECK_SPACE "${SOURCE_PATH}" "${TARGET_PATH}"; then
-            log_line WARNING 移动准备 "尝试将任务移动到: ${DOWNLOAD_PATH}/move-failed"
-            _MOVE_TO_FAILED "因目标磁盘空间不足，"
-            return 1
-        fi
-        log_line INFO 移动检查 "目标磁盘空间充足。"
+    if [[ -n ${result[1]} ]]; then
+        log_line ERROR 文件移动 "${result[1]} 源: $SOURCE_PATH -> $TARGET_PATH"
     fi
-
-    # 执行移动；失败回退到 move-failed 目录
-    if MOVE_SOURCE_PATH "${TARGET_PATH}"; then
-        log_line INFO 文件移动 "已移动文件至目标文件夹: ${SOURCE_PATH} -> ${TARGET_PATH}"
+    if [[ -z ${result[0]} ]]; then
+        log_line ERROR 移动回退 "移动到 $DOWNLOAD_PATH/move-failed 依然失败: $SOURCE_PATH（${result[2]}）"
+        return 1
+    elif [[ -n ${result[1]} ]]; then
+        log_line INFO 移动回退 "已将文件移动至: $SOURCE_PATH -> ${result[0]}"
     else
-        log_line ERROR 文件移动 "文件移动失败: ${SOURCE_PATH}"
-        _MOVE_TO_FAILED
-        return 1
+        log_line INFO 文件移动 "已移动文件至目标文件夹: $SOURCE_PATH -> ${result[0]}"
     fi
+    FINISH_TASK "${result[0]}"
 }
 
 # 彻底删除任务文件（RMTASK=delete 时由 stop.sh 调用）
@@ -245,6 +193,7 @@ DELETE_FILE() {
 # 移动失败时降级为直接删除，避免文件滞留在下载目录
 MOVE_RECYCLE() {
     if _IN_TARGET_DIR; then
+        RM_ARIA2 || :
         log_line INFO 回收检查 "任务已位于回收站内，不再移动: ${SOURCE_PATH}"
         return
     fi
@@ -273,17 +222,14 @@ MOVE_RECYCLE() {
 
 # stop.sh 的 RMTASK 分流。未知值必须不触碰 .aria2 / .torrent，
 # 否则用户拼错配置会破坏断点续传或种子保留语义。
-# recycle/delete 先删 .aria2：单文件任务的控制文件与任务同目录，
-# 留到最后会让移走/删除后的空父目录清理因目录非空而失败。
+# 回收或永久删除成功后再清理控制文件，最后尝试移除空父目录。
 HANDLE_STOP_TASK() {
     case "${RMTASK}" in
         recycle)
-            RM_ARIA2
             MOVE_RECYCLE
             CHECK_TORRENT
             ;;
         delete)
-            RM_ARIA2
             DELETE_FILE
             CHECK_TORRENT
             ;;
