@@ -39,7 +39,7 @@ fn resolve<'a>(
 ) -> io::Result<Event<'a>> {
     let dir = reply["dir"]
         .as_str()
-        .ok_or_else(|| io::Error::other("缺少下载目录"))?;
+        .ok_or_else(|| io::Error::other("RPC 缺少 dir"))?;
     let hash = match &reply["infoHash"] {
         Value::Null => None,
         Value::String(s) if bt::valid_hash(s) => Some(s.as_str()),
@@ -76,14 +76,19 @@ impl Event<'_> {
     }
 
     fn start(&self) -> io::Result<()> {
-        if !self.settings.dedup() || !self.task.completed_dir.as_ref().is_some_and(|d| d.is_dir()) {
+        let Some(completed) = self.task.completed_dir.as_ref() else {
+            return Ok(());
+        };
+        if !self.settings.dedup() || !completed.is_dir() {
             return Ok(());
         }
         let src = self.task.source.as_path().display();
         log!(
             WARNING,
             "重复任务检测",
-            "发现同名已完成目录，清理重复任务: {src}"
+            "completed 中已有同名任务: {}，将清理重复任务: {src}（GID={}）",
+            completed.display(),
+            self.gid
         );
         let _ = self.torrent();
         storage::remove(&self.task, self.hash)
@@ -122,7 +127,9 @@ impl Event<'_> {
                 Ok(())
             }
             "recycle" => {
-                self.card("♻ 任务停止 · 移入回收站", true);
+                if !src.starts_with(RECYCLE) {
+                    self.card("♻ 任务停止 · 移至 /downloads/recycle", true);
+                }
                 storage::recycle(task, self.hash)
             }
             "delete" => {
@@ -134,7 +141,11 @@ impl Event<'_> {
                     })
             }
             _ => {
-                log!(WARNING, "配置", "未知的停止策略，保留原文件和种子");
+                log!(
+                    WARNING,
+                    "配置",
+                    "setting.conf 中 remove-task 无效，保留原文件和 .torrent"
+                );
                 return Ok(());
             }
         };
@@ -152,7 +163,11 @@ impl Event<'_> {
                 "dmof" => !(t.dir == Path::new("/downloads") && self.count == 1),
                 "false" => false,
                 _ => {
-                    log!(WARNING, "配置", "未知的移动策略，保留原文件");
+                    log!(
+                        WARNING,
+                        "配置",
+                        "setting.conf 中 move-task 无效，保留原文件"
+                    );
                     return Ok(());
                 }
             }
@@ -173,7 +188,7 @@ impl Event<'_> {
                 log!(
                     INFO,
                     "移动检查",
-                    "任务已位于 completed 内，不再移动: {}",
+                    "任务已位于 /downloads/completed 内，不再移动: {}",
                     src.display()
                 );
             }
@@ -196,51 +211,28 @@ impl Event<'_> {
         }
         let result =
             storage::complete(&t.source).ok_or_else(|| io::Error::other("无法确认移动结果"))?;
-        let failed = |why: &str| {
-            log!(
-                ERROR,
-                "文件移动",
-                "文件移动失败: {} -> {}（{why}）",
-                src.display(),
-                t.target.display()
-            )
-        };
         match result {
-            Placement::Moved {
-                path,
-                fallback_reason,
-            } => {
-                if let Some(reason) = fallback_reason {
-                    failed(&reason);
-                    log!(
-                        INFO,
-                        "移动回退",
-                        "已将文件移动至: {} -> {}",
-                        src.display(),
-                        path.display()
-                    );
-                } else {
-                    log!(
-                        INFO,
-                        "文件移动",
-                        "已移动文件至目标文件夹: {} -> {}",
-                        src.display(),
-                        path.display()
-                    );
-                }
-            }
-            Placement::Failed(primary, second) => {
-                failed(&primary);
-                log!(
-                    ERROR,
+            Placement::Moved(path) => log!(
+                INFO,
+                "文件移动",
+                "已移动: {} -> {}",
+                src.display(),
+                path.display()
+            ),
+            Placement::Fallback(path) => log!(
+                INFO,
+                "移动回退",
+                "已将文件移动至: {} -> {}",
+                src.display(),
+                path.display()
+            ),
+            Placement::Failed(second) => {
+                crate::log::move_error(
                     "移动回退",
-                    "移动到 /downloads/move-failed 依然失败: {}（{second}）",
-                    src.display()
+                    format!("移动到 /downloads/move-failed 依然失败: {}", src.display()),
+                    &second,
                 );
-                return Err(io::Error::other(format!(
-                    "任务移动失败，请检查原位置: {}",
-                    src.display()
-                )));
+                return Err(io::Error::other(format!("请检查原位置: {}", src.display())));
             }
         }
         Ok(())
@@ -254,7 +246,7 @@ impl Event<'_> {
             log!(
                 INFO,
                 "暂停任务",
-                "暂停移动已关闭，取消整理（GID={}）",
+                "move-paused-task 已关闭，取消整理（GID={}）",
                 self.gid
             );
             return Ok(());

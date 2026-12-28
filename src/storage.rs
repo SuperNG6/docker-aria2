@@ -7,11 +7,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub enum Placement {
-    Moved {
-        path: PathBuf,
-        fallback_reason: Option<String>,
-    },
-    Failed(String, String),
+    Moved(PathBuf),
+    Fallback(PathBuf),
+    Failed(String),
 }
 
 fn bytes(command: &mut Command, column: usize) -> io::Result<u64> {
@@ -76,6 +74,7 @@ fn move_into(source: &Path, dir: &Path) -> Result<(), String> {
     check_space(source, dir).map_err(|e| format!("移动检查失败: {e}"))?;
     // -t 强制目标为目录，建目录失败时不能把任务改名为 move-failed。
     let result = Command::new("mv")
+        .env("LC_ALL", "C")
         .args(["-f", "-t"])
         .arg(dir)
         .arg("--")
@@ -95,24 +94,12 @@ fn place(
     mut attempt: impl FnMut(&Path) -> Result<PathBuf, String>,
 ) -> Placement {
     // 回退只改变落点。两处都无法接收任务才算移动失败。
-    let (path, fallback_reason) = match attempt(primary) {
-        Ok(path) => (path, None),
-        Err(reason) => {
-            log!(
-                WARNING,
-                "移动准备",
-                "主目标不可用（{reason}），尝试移动至 {}",
-                fallback.display()
-            );
-            match attempt(fallback) {
-                Ok(path) => (path, Some(reason)),
-                Err(second) => return Placement::Failed(reason, second),
-            }
-        }
-    };
-    Placement::Moved {
-        path,
-        fallback_reason,
+    match attempt(primary) {
+        Ok(path) => Placement::Moved(path),
+        Err(_) => match attempt(fallback) {
+            Ok(path) => Placement::Fallback(path),
+            Err(reason) => Placement::Failed(reason),
+        },
     }
 }
 
@@ -124,11 +111,22 @@ pub fn complete(source: &TaskPath) -> Option<Placement> {
     }
     let name = path.file_name()?;
     log!(INFO, "移动准备", "开始移动任务文件: {}", path.display());
-    Some(place(
-        &source.target_dir(&primary)?,
-        Path::new("/downloads/move-failed"),
-        |dir| move_into(path, dir).map(|()| dir.join(name)),
-    ))
+    let primary = source.target_dir(&primary)?;
+    let fallback = Path::new("/downloads/move-failed");
+    Some(place(&primary, fallback, |dir| {
+        move_into(path, dir)
+            .inspect_err(|why| {
+                if dir == primary {
+                    crate::log::move_error(
+                        "文件移动",
+                        format!("文件移动失败: {} -> {}", path.display(), dir.display()),
+                        why,
+                    );
+                    log!(WARNING, "移动准备", "尝试移动至: {}", fallback.display());
+                }
+            })
+            .map(|()| dir.join(name))
+    }))
 }
 
 use crate::{bt, task::Task, unix::timestamp};
@@ -161,12 +159,17 @@ pub fn move_exact(src: &Path, dst: &Path, overwrite: bool) -> io::Result<()> {
 pub fn control(src: &TaskPath) {
     let path = suffix(src.as_path(), ".aria2");
     match fs::remove_file(&path) {
-        Ok(()) => log!(INFO, "控制文件清理", "已删除控制文件: {}", path.display()),
+        Ok(()) => log!(
+            INFO,
+            "控制文件清理",
+            "已删除 .aria2 控制文件: {}",
+            path.display()
+        ),
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => log!(
             ERROR,
             "控制文件清理",
-            "删除控制文件失败: {}（{e}）",
+            "删除 .aria2 控制文件失败: {}（{e}）",
             path.display()
         ),
     }
@@ -231,7 +234,7 @@ pub fn recycle(task: &Task, hash: Option<&str>) -> io::Result<()> {
         log!(
             INFO,
             "回收检查",
-            "任务已位于回收站内，不再移动: {}",
+            "任务已位于 /downloads/recycle 内，不再移动: {}",
             src.display()
         );
         return Ok(());
@@ -248,7 +251,7 @@ pub fn recycle(task: &Task, hash: Option<&str>) -> io::Result<()> {
                 } else {
                     "文件回收"
                 },
-                "成功移动文件到回收站: {} -> {}",
+                "已移至 /downloads/recycle: {} -> {}",
                 src.display(),
                 dest.display()
             );
@@ -259,7 +262,13 @@ pub fn recycle(task: &Task, hash: Option<&str>) -> io::Result<()> {
             log!(
                 ERROR,
                 "文件回收",
-                "移动文件到回收站失败: {}（{e}）",
+                "移动至 /downloads/recycle 失败: {}（{e}）",
+                src.display()
+            );
+            log!(
+                WARNING,
+                "回收失败转删除",
+                "回收失败，将尝试永久删除: {}",
                 src.display()
             );
             remove(task, hash)
@@ -267,7 +276,7 @@ pub fn recycle(task: &Task, hash: Option<&str>) -> io::Result<()> {
                     log!(
                         WARNING,
                         "回收失败转删除",
-                        "移动文件到回收站失败，已删除文件: {}",
+                        "移动至 /downloads/recycle 失败，已删除文件: {}",
                         src.display()
                     )
                 })
@@ -275,7 +284,7 @@ pub fn recycle(task: &Task, hash: Option<&str>) -> io::Result<()> {
                     log!(
                         ERROR,
                         "回收失败转删除",
-                        "移动到回收站和删除文件都失败: {}（{e}）",
+                        "移至 /downloads/recycle 和永久删除均失败: {}（{e}）",
                         src.display()
                     )
                 })
@@ -300,9 +309,7 @@ mod tests {
             assert_eq!(dir, first);
             Ok(dir.join("movie"))
         });
-        assert!(
-            matches!(result, Placement::Moved {path, fallback_reason: None} if path == first.join("movie"))
-        );
+        assert!(matches!(result, Placement::Moved(path) if path == first.join("movie")));
         let result = place(first, second, |dir| {
             if dir == first {
                 Err("primary".into())
@@ -310,10 +317,8 @@ mod tests {
                 Ok(dir.join("movie"))
             }
         });
-        assert!(
-            matches!(result, Placement::Moved {path, fallback_reason: Some(reason)} if path == second.join("movie") && reason == "primary")
-        );
+        assert!(matches!(result, Placement::Fallback(path) if path == second.join("movie")));
         let result = place(first, second, |_| Err("failed".into()));
-        assert!(matches!(result, Placement::Failed(_, _)));
+        assert!(matches!(result, Placement::Failed(reason) if reason=="failed"));
     }
 }

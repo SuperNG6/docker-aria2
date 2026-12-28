@@ -85,8 +85,8 @@ impl Settings {
     pub fn from_snapshot(text: &str) -> io::Result<Self> {
         Self::parse(text)
     }
-    pub fn fields(self) -> [String; 7] {
-        self.0
+    pub fn entries(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        KEYS.into_iter().zip(self.0.iter().map(String::as_str))
     }
 
     fn render(&self) -> String {
@@ -138,7 +138,7 @@ mod tests {
         let s = Settings::parse("").unwrap();
         assert_eq!(s.render(), TEMPLATE);
         assert_eq!(
-            s.fields(),
+            s.0,
             [
                 "rmaria",
                 "false",
@@ -161,7 +161,7 @@ mod tests {
         assert!(!rendered.contains('\r'));
         assert_eq!(Settings::parse(&rendered).unwrap().render(), rendered);
         assert_eq!(
-            s.fields(),
+            s.0,
             [
                 "future&|=\\",
                 "dmof",

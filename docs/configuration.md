@@ -25,6 +25,8 @@ docker compose logs aria2
 
 升级会沿用已有的 `aria2.conf`。要启用新版默认参数，参见[下载核心](#下载核心)。启动日志会列出组件版本、端口和功能开关，RPC 密钥只显示安全状态。请在 AriaNg 中确认连接成功。
 
+使用自定义脚本时，四个 `/aria2/scripts/*.sh` 事件入口已改为指向 `aria2-helper` 的链接，请直接执行，勿用 `bash` 或 `source` 加载。旧版 `lib/*.sh` 不再随镜像提供。手动更新 Tracker 可用 `aria2-helper tracker rpc`，写入配置用 `aria2-helper tracker file`。如有扩展依赖 jq 或 GNU findutils，请自行提供。
+
 ### aria2b
 
 [aria2b](https://github.com/SuperNG6/aria2b) 通过 RPC 识别 BT 客户端，用 iptables 和 ipset 封禁符合规则的 Peer。使用 `dev-aria2b` 或 `a2b-latest`，为服务添加 `cap_add: [NET_ADMIN]`，并在现有 `volumes` 中追加 `/lib/modules:/lib/modules:ro`。扫描间隔和封禁时长等 `ab-` 参数写入 `/config/aria2.conf`。

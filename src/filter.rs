@@ -193,7 +193,7 @@ pub fn apply(source: &TaskPath, empty: bool) {
         Err(e) => log!(
             ERROR,
             "过滤保护",
-            "无法预检过滤结果，已跳过本次过滤: {}（{e}）",
+            "无法预检过滤结果（/config/文件过滤.conf），已跳过本次过滤: {}（{e}）",
             root.display()
         ),
         Ok(Plan::Ready {

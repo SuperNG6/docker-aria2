@@ -86,7 +86,7 @@ pub fn parts(task: &Task, hash: Option<&str>, recycle: Option<&Path>) {
                 log!(
                     INFO,
                     "分片回收",
-                    "已回收 BT 分片: {} -> {}",
+                    "已回收 BT 分片 (.aria2.parts): {} -> {}",
                     path.display(),
                     target.display()
                 );
@@ -94,17 +94,22 @@ pub fn parts(task: &Task, hash: Option<&str>, recycle: Option<&Path>) {
                 log!(
                     WARNING,
                     "分片回收",
-                    "BT 分片保留在原路径: {}",
+                    "BT 分片 (.aria2.parts) 保留在原路径: {}",
                     path.display()
                 );
             }
         } else {
             match fs::remove_file(&path) {
-                Ok(()) => log!(INFO, "分片清理", "已删除 BT 分片: {}", path.display()),
+                Ok(()) => log!(
+                    INFO,
+                    "分片清理",
+                    "已删除 BT 分片 (.aria2.parts): {}",
+                    path.display()
+                ),
                 Err(e) => log!(
                     WARNING,
                     "分片清理",
-                    "无法删除 BT 分片: {}（{e}）",
+                    "无法删除 BT 分片 (.aria2.parts): {}（{e}）",
                     path.display()
                 ),
             }
@@ -129,21 +134,32 @@ pub fn torrent(task: &Task, hash: Option<&str>, mode: &str) -> io::Result<()> {
         "retain" => return Ok(()),
         "delete" => {
             return fs::remove_file(&source)
-                .inspect(|_| log!(INFO, "种子删除", "已删除种子文件: {}", source.display()))
+                .inspect(|_| {
+                    log!(
+                        INFO,
+                        "种子删除",
+                        "已删除 .torrent 文件: {}",
+                        source.display()
+                    )
+                })
                 .inspect_err(|e| {
                     log!(
                         ERROR,
                         "种子删除",
-                        "删除种子文件失败: {}（{e}）",
+                        "删除 .torrent 文件失败: {}（{e}）",
                         source.display()
                     )
                 });
         }
-        "rename" => ("重命名种子文件", task.dir.join(named)),
-        "backup" => ("备份种子文件", backup.join(format!("{hash}.torrent"))),
-        "backup-rename" => ("重命名并备份种子文件", backup.join(named)),
+        "rename" => ("重命名 .torrent 文件", task.dir.join(named)),
+        "backup" => ("备份 .torrent 文件", backup.join(format!("{hash}.torrent"))),
+        "backup-rename" => ("重命名并备份 .torrent 文件", backup.join(named)),
         _ => {
-            log!(WARNING, "种子处理", "未知的种子策略，保留原文件");
+            log!(
+                WARNING,
+                "种子处理",
+                "setting.conf 中 handle-torrent 无效，保留原 .torrent 文件"
+            );
             return Ok(());
         }
     };

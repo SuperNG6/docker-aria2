@@ -53,7 +53,11 @@ fn collect(custom: &str, mut get: impl FnMut(&str) -> Option<Vec<String>>) -> Op
     if custom.is_empty() {
         return get(PRIMARY)
             .or_else(|| {
-                log!(WARNING, "Tracker", "主来源不可用，尝试备用来源");
+                log!(
+                    WARNING,
+                    "Tracker",
+                    "jsDelivr 不可用，尝试 cf.trackerslist.com"
+                );
                 get(MIRROR)
             })
             .map(|v| v.join(","));
@@ -62,7 +66,18 @@ fn collect(custom: &str, mut get: impl FnMut(&str) -> Option<Vec<String>>) -> Op
         .split(',')
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .filter_map(&mut get)
+        .enumerate()
+        .filter_map(|(i, url)| {
+            get(url).or_else(|| {
+                log!(
+                    WARNING,
+                    "Tracker",
+                    "CTU 自定义来源第 {} 项获取失败或列表无效，已跳过",
+                    i + 1
+                );
+                None
+            })
+        })
         .flatten()
         .collect::<BTreeSet<_>>();
     (!values.is_empty()).then(|| values.into_iter().collect::<Vec<_>>().join(","))
@@ -84,14 +99,14 @@ pub fn fetch() -> io::Result<String> {
                 list.split(',').count()
             )
         })
-        .ok_or_else(|| io::Error::other("无法获取 trackers，保留原配置"))
+        .ok_or_else(|| io::Error::other("无法获取 Tracker 列表，保留原 bt-tracker"))
 }
 pub fn update_rpc() -> io::Result<()> {
     let list = fetch()?;
     if rpc::call("aria2.changeGlobalOption", &[json!({"bt-tracker":list})])? != "OK" {
         return Err(io::Error::other("Tracker RPC 接口错误"));
     }
-    log!(INFO, "Tracker", "✓ 已通过 RPC 更新 Tracker 列表");
+    log!(INFO, "Tracker", "✓ 已通过 RPC 更新 bt-tracker");
     Ok(())
 }
 

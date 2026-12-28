@@ -38,3 +38,56 @@ fn unknown_command_fails() {
     assert!(!out.status.success());
     assert!(out.stdout.is_empty());
 }
+
+#[test]
+fn banner_explains_invalid_settings_without_echoing_credentials() {
+    let file = std::env::temp_dir().join(format!("aria2-banner-{}.conf", std::process::id()));
+    let mut settings = std::fs::File::create_new(&file).unwrap();
+    writeln!(
+        settings,
+        "move-task=treu\nhandle-torrent=https://example.invalid/private\nremove-task=privateToken"
+    )
+    .unwrap();
+    let out = Command::new(HELPER)
+        .arg("banner")
+        .arg("root/aria2/conf/aria2.conf.default")
+        .arg(&file)
+        .env("SECRET", "privateToken")
+        .output()
+        .unwrap();
+    std::fs::remove_file(file).unwrap();
+    assert!(out.status.success());
+    let banner = String::from_utf8(out.stdout).unwrap();
+    assert!(banner.contains("move-task=treu") && banner.contains("⚠ 任务配置存在异常"));
+    assert!(banner.contains("remove-task=已隐藏") && banner.contains("handle-torrent=已隐藏"));
+    assert!(!banner.contains("✓ 启动配置检查完成"));
+    assert!(!banner.contains("privateToken") && !banner.contains("example.invalid"));
+}
+
+#[test]
+fn banner_shows_actual_setting_names_and_paths() {
+    let out = Command::new(HELPER)
+        .args([
+            "banner",
+            "root/aria2/conf/aria2.conf.default",
+            "root/aria2/conf/setting.conf",
+        ])
+        .env("SECRET", "fixture-token")
+        .env("SMD", "true")
+        .env("BT_TRACKER_PROXY", "socks5://private.invalid:1080")
+        .env("CTU", "https://private.invalid/list")
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let banner = String::from_utf8(out.stdout).unwrap();
+    for entry in include_str!("../root/aria2/conf/setting.conf")
+        .lines()
+        .filter(|line| line.starts_with(|c: char| c.is_ascii_lowercase()))
+    {
+        assert!(banner.contains(entry), "缺少 {entry}");
+    }
+    assert!(
+        banner.contains("/config/backup-torrent") && banner.contains("bt-tracker-proxy: [启用]")
+    );
+    assert!(!banner.contains("private.invalid") && !banner.contains("fixture-token"));
+}

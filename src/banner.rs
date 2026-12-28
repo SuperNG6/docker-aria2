@@ -12,18 +12,19 @@ fn enabled(value: bool) -> &'static str {
 fn flag(k: &str) -> &'static str {
     enabled(var(k, "true") == "true")
 }
-fn boolean(value: &str) -> &'static str {
-    match value {
-        "true" => "[启用]",
-        "false" => "[禁用]",
-        _ => "[配置异常]",
-    }
-}
 fn read(path: &str) -> String {
     fs::read_to_string(path)
         .unwrap_or_default()
         .trim()
         .to_owned()
+}
+fn identity(option: &str, key: &str) -> String {
+    let id = capture("id", &[option, "abc"]);
+    if id.is_empty() {
+        var(key, "未知")
+    } else {
+        id
+    }
 }
 fn capture(program: &str, args: &[&str]) -> String {
     Command::new(program)
@@ -142,13 +143,13 @@ pub fn print(conf: &Path, settings: &Path) -> io::Result<()> {
     if has {
         row("Aria2B版本", version("docker-aria2b-"));
     }
-    row("时区设置", var("TZ", "Asia/Shanghai"));
+    row("时区设置 (TZ)", var("TZ", "Asia/Shanghai"));
 
     section("🌐 服务配置");
-    row("RPC端口", var("PORT", "6800"));
+    row("RPC端口 (PORT)", var("PORT", "6800"));
     row("RPC协议", if secure(&text) { "HTTPS" } else { "HTTP" });
     state(
-        "RPC鉴权",
+        "RPC鉴权 (SECRET)",
         match token.as_str() {
             "" => "[未启用，警告]",
             "yourtoken" => "[默认令牌，危险]",
@@ -156,29 +157,36 @@ pub fn print(conf: &Path, settings: &Path) -> io::Result<()> {
         },
     );
     row(
-        "WebUI端口",
-        format_args!("{} {}", var("WEBUI_PORT", "8080"), flag("WEBUI")),
+        "WebUI",
+        format_args!(
+            "WEBUI_PORT={} · WEBUI={}",
+            var("WEBUI_PORT", "8080"),
+            var("WEBUI", "true") == "true"
+        ),
     );
     row(
-        "BT/DHT端口",
+        "BT/DHT (BTPORT)",
         format_args!("{} (TCP/UDP)", var("BTPORT", "32516")),
     );
     row(
         "用户权限",
         format_args!(
             "PUID={}, PGID={}",
-            capture("id", &["-u", "abc"]),
-            capture("id", &["-g", "abc"])
+            identity("-u", "PUID"),
+            identity("-g", "PGID")
         ),
     );
 
     section("⚙️  下载核心");
-    row("磁盘缓存", var("CACHE", "128M"));
-    row("文件预分配", allocation());
-    state("静默模式", flag("QUIET"));
-    state("保存磁力为种子", flag("SMD"));
-    state("BT 取消选择即时清理", enabled(immediate));
-    state("Tracker SOCKS5", enabled(!proxy.is_empty()));
+    row("磁盘缓存 (CACHE)", var("CACHE", "128M"));
+    row("文件预分配 (FA)", allocation());
+    state("静默模式 (QUIET)", flag("QUIET"));
+    state("保存 .torrent (SMD)", flag("SMD"));
+    row(
+        "BT 取消选择即时清理",
+        format_args!("bt-remove-unselected-file-immediately={immediate}"),
+    );
+    state("bt-tracker-proxy", enabled(!proxy.is_empty()));
 
     if !conf.exists() || !settings.exists() {
         section("📝 配置状态");
@@ -188,9 +196,9 @@ pub fn print(conf: &Path, settings: &Path) -> io::Result<()> {
         row("文件过滤规则", "/config/文件过滤.conf");
     }
     section("🔄 Tracker 更新");
-    state("启动更新Tracker", flag("UT"));
+    state("启动更新 (UT)", flag("UT"));
     state(
-        "定时更新Tracker",
+        "定时更新 (RUT)",
         if var("RUT", "true") == "true" {
             "[启用，每日05:00]"
         } else {
@@ -198,7 +206,7 @@ pub fn print(conf: &Path, settings: &Path) -> io::Result<()> {
         },
     );
     state(
-        "自定义Tracker源",
+        "自定义来源 (CTU)",
         if var("CTU", "").is_empty() {
             "[未配置]"
         } else {
@@ -206,55 +214,68 @@ pub fn print(conf: &Path, settings: &Path) -> io::Result<()> {
         },
     );
 
-    section("📂 任务管理");
+    section("📂 任务管理 · setting.conf");
+    let mut invalid = false;
     if settings.exists() {
-        let [remove, movement, filter, empty, torrent, repeat, pause] =
-            Settings::load(settings)?.fields();
-        state(
-            "完成任务自动移动",
-            if movement == "dmof" {
-                "[按规则启用：根目录单文件不移动]"
+        let options = Settings::load(settings)?;
+        let save = var("SMD", "true") == "true";
+        for (key, value) in options.entries() {
+            let note = match (key, value) {
+                ("remove-task", "rmaria") => "仅清理 .aria2",
+                ("remove-task", "recycle") => "移至 /downloads/recycle",
+                ("remove-task", "delete") => "\x1b[1;31m永久删除文件\x1b[0m",
+                ("move-task", "dmof") => "移至 /downloads/completed，跳过根目录单文件",
+                ("move-task", "true") => "完成后移至 /downloads/completed",
+                ("move-task", "false") => "完成后不移动",
+                ("move-paused-task", "true") => "暂停 30 秒后移至 /downloads/completed",
+                ("move-paused-task", "false") => "暂停后不移动",
+                ("remove-repeat-task", "true") => "拦截重复任务",
+                ("remove-repeat-task", "false") => "不拦截重复任务",
+                ("content-filter", "true") => "按 /config/文件过滤.conf 过滤",
+                ("content-filter", "false") => "不执行文件过滤",
+                ("delete-empty-dir", "true") if !options.filter() => {
+                    "清理空目录 [不生效：content-filter 未启用]"
+                }
+                ("delete-empty-dir", "true") => "过滤后清理空目录",
+                ("delete-empty-dir", "false") => "保留空目录",
+                ("handle-torrent", "retain") => "保留 .torrent",
+                ("handle-torrent", "delete") => "删除 .torrent",
+                ("handle-torrent", "rename") => "重命名 .torrent",
+                ("handle-torrent", "backup") => "备份至 /config/backup-torrent",
+                ("handle-torrent", "backup-rename") => "重命名并备份至 /config/backup-torrent",
+                _ => {
+                    invalid = true;
+                    // 仅回显简单拼写错误，避免打印地址、控制字符或 RPC 令牌。
+                    let visible = value.len() <= 32
+                        && value
+                            .bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || b"-_".contains(&c))
+                        && (token.is_empty() || !value.contains(&token));
+                    let shown = if visible { value } else { "已隐藏" };
+                    println!("  \x1b[1;33m⚠ {key}={shown}  [配置异常]\x1b[0m");
+                    continue;
+                }
+            };
+            let inactive = key == "handle-torrent" && !save;
+            let mark = if inactive
+                || (key == "delete-empty-dir" && value == "true" && !options.filter())
+            {
+                "\x1b[90m─"
+            } else if value == "false" {
+                "\x1b[90m○"
             } else {
-                boolean(&movement)
-            },
-        );
-        state("暂停任务移动", boolean(&pause));
-        if movement == "true" || movement == "dmof" || pause == "true" {
-            row("完成目录", "/downloads/completed");
+                "\x1b[1;32m●"
+            };
+            let suffix = if inactive {
+                " [不生效：SMD 未启用]"
+            } else {
+                ""
+            };
+            println!(
+                "  {mark}\x1b[0m {:<29} {note}{suffix}",
+                format!("{key}={value}")
+            );
         }
-        row(
-            "停止任务处理",
-            match remove.as_str() {
-                "rmaria" => "仅清理 .aria2",
-                "delete" => "\x1b[1;31m永久删除文件\x1b[0m",
-                "recycle" => "移动到回收站 /downloads/recycle",
-                _ => "[配置异常]",
-            },
-        );
-        state("重复任务拦截", boolean(&repeat));
-        let mode = match torrent.as_str() {
-            "retain" => "保留",
-            "rename" => "重命名",
-            "delete" => "删除",
-            "backup" => "备份",
-            "backup-rename" => "重命名并备份",
-            _ => "[配置异常]",
-        };
-        let note = if var("SMD", "true") == "true" {
-            ""
-        } else {
-            " [不生效：磁力元数据保存未启用]"
-        };
-        row("磁力种子处理", format_args!("{mode}{note}"));
-        state("下载完成文件过滤", boolean(&filter));
-        state(
-            "过滤后删除空目录",
-            if filter != "true" && empty == "true" {
-                "[不生效：文件过滤未启用]"
-            } else {
-                boolean(&empty)
-            },
-        );
     } else {
         row("附加下载处理", "本次使用项目默认配置");
     }
@@ -262,25 +283,29 @@ pub fn print(conf: &Path, settings: &Path) -> io::Result<()> {
     section("🛡️  客户端管理");
     if has {
         let active = var("A2B", "false") == "true";
-        state("屏蔽吸血客户端", enabled(active));
+        state("屏蔽吸血客户端 (A2B)", enabled(active));
         if active {
             row(
-                "Aria2B定时重启",
+                "定时重启 (CRA2B)",
                 restart_hours(&var("CRA2B", "2h"))
                     .map(|h| format!("每{h}小时"))
                     .unwrap_or_else(|| "[禁用]".into()),
             );
-            state(
-                "Aria2B运行日志",
-                enabled(var("A2B_DISABLE_LOG", "false") != "true"),
+            row(
+                "A2B_DISABLE_LOG",
+                if var("A2B_DISABLE_LOG", "false") == "true" {
+                    "true · 不输出日志"
+                } else {
+                    "false · 输出日志"
+                },
             );
         } else {
-            for label in ["Aria2B定时重启", "Aria2B运行日志"] {
-                state(label, "[不生效：Aria2B 未启用]");
+            for label in ["定时重启 (CRA2B)", "A2B_DISABLE_LOG"] {
+                state(label, "[不生效：A2B=false]");
             }
         }
     } else {
-        state("屏蔽吸血客户端", "[不可用：standard 镜像未安装]");
+        state("屏蔽吸血客户端 (A2B)", "[不可用：standard 镜像未安装]");
     }
 
     section("📚 帮助链接");
@@ -290,7 +315,14 @@ pub fn print(conf: &Path, settings: &Path) -> io::Result<()> {
         "https://sleele.com/2019/09/27/docker-aria2的最佳实践",
     );
     row("Docker Hub", "https://hub.docker.com/r/superng6/aria2");
-    println!("\n{RULE}\n     \x1b[1;32m✓ 启动配置检查完成\x1b[0m\n{RULE}\n");
+    if invalid {
+        println!(
+            "\n{RULE}\n     \x1b[1;33m⚠ 任务配置存在异常，请检查 {}\x1b[0m\n{RULE}\n",
+            settings.display()
+        );
+    } else {
+        println!("\n{RULE}\n     \x1b[1;32m✓ 启动配置检查完成\x1b[0m\n{RULE}\n");
+    }
     let warning = match token.as_str() {
         "yourtoken" => "正在使用公开的默认 RPC 令牌",
         "" => "RPC 身份验证未启用",

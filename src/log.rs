@@ -14,7 +14,7 @@ macro_rules! log {
 fn target(category: &str) -> Option<&'static str> {
     Some(match category {
         "文件移动" | "空间检查" | "移动回退" => "move.log",
-        "永久删除" | "重复任务清理" | "控制文件清理" | "分片清理" | "种子删除" => {
+        "永久删除" | "重复任务检测" | "重复任务清理" | "控制文件清理" | "分片清理" | "种子删除" => {
             "delete.log"
         }
         "文件回收" | "重名回收" | "分片回收" | "回收失败转删除" => "recycle.log",
@@ -70,9 +70,44 @@ pub fn task(title: &str, gid: &str, count: u64, task: &crate::task::Task, target
     let _ = io::stdout().write_all(card.as_bytes());
 }
 
+fn move_reason(detail: &str) -> &str {
+    if let Some(sizes) = detail.strip_prefix("移动检查失败: ")
+        && sizes.starts_with("目标磁盘空间不足")
+    {
+        return sizes;
+    }
+    if detail.contains("Permission denied") {
+        "权限不足"
+    } else if detail.contains("Read-only file system") {
+        "文件系统只读"
+    } else if detail.contains("No space left on device") {
+        "磁盘空间不足"
+    } else if detail.contains("Directory not empty") {
+        "目标目录非空"
+    } else if detail.starts_with("无法创建目标文件夹") {
+        "无法创建目标目录"
+    } else {
+        "详情见 /config/logs/move.log"
+    }
+}
+
+/// 终端简述原因，磁盘保留系统命令的原始诊断。
+pub fn move_error(category: &str, message: String, detail: &str) {
+    emit(
+        "ERROR",
+        category,
+        &format!("{message}（{}）", move_reason(detail)),
+        Some(&format!("{message}（{detail}）")),
+    );
+}
+
 pub fn line(level: &str, category: &str, message: String) {
+    emit(level, category, &message, None);
+}
+
+fn emit(level: &str, category: &str, message: &str, disk: Option<&str>) {
     let time = timestamp(false);
-    let msg = format!("[{category}] {}", clean(&message));
+    let msg = format!("[{category}] {}", clean(message));
     let color = match level {
         "INFO" => 32,
         "WARNING" => 33,
@@ -84,8 +119,7 @@ pub fn line(level: &str, category: &str, message: String) {
             ("ERROR", _) => 31,
             ("WARNING", _) | (_, "移动回退") => 33,
             (_, "种子处理" | "种子删除") => 35,
-            (_, "文件移动" | "文件回收" | "重名回收") => 32,
-            _ => 0,
+            _ => 32,
         };
         let mark = match (level, category) {
             ("ERROR", _) => "✗ ",
@@ -97,8 +131,13 @@ pub fn line(level: &str, category: &str, message: String) {
             ) => "✓ ",
             _ => "",
         };
+        // 正文保持默认颜色，仅突出路径。文件名里的控制符已转义。
+        let body = match msg.split_once(": /") {
+            Some((label, path)) => format!("{label}: \x1b[1;{tint}m/{path}\x1b[0m"),
+            None => msg.clone(),
+        };
         let line = format!(
-            "{time} [\x1b[1;{color}m{level}\x1b[0m] {:pad$}\x1b[{tint}m{mark}{msg}\x1b[0m\n",
+            "{time} [\x1b[1;{color}m{level}\x1b[0m] {:pad$}\x1b[1;{color}m{mark}\x1b[0m{body}\n",
             "",
             pad = 7usize.saturating_sub(level.len())
         );
@@ -110,6 +149,9 @@ pub fn line(level: &str, category: &str, message: String) {
     }
     if let Some(file) = target(category) {
         let path = Path::new("/config/logs").join(file);
+        let msg = disk
+            .map(|detail| format!("[{category}] {}", clean(detail)))
+            .unwrap_or(msg);
         let record = format!("{time} [{level}] {msg}\n");
         // 日志不可写时只告警，文件操作的成功状态不受影响。
         if OpenOptions::new()
@@ -131,4 +173,17 @@ pub fn line(level: &str, category: &str, message: String) {
 fn escapes_only_control_characters() {
     assert_eq!(clean("a\\test\nb\r\x1b"), "a\\test\\nb\\r\\e");
     assert_eq!(target("分片回收"), Some("recycle.log"));
+}
+
+#[test]
+fn concise_move_diagnostics() {
+    assert_eq!(
+        move_reason("exit status: 1 mv: cannot move 'x': Permission denied"),
+        "权限不足"
+    );
+    assert_eq!(
+        move_reason("移动检查失败: 目标磁盘空间不足，任务大小 2 GiB，可用空间 1 GiB"),
+        "目标磁盘空间不足，任务大小 2 GiB，可用空间 1 GiB"
+    );
+    assert!(move_reason("unexpected mv error").contains("move.log"));
 }

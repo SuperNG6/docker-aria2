@@ -39,14 +39,14 @@ t_startup_banner_contract() {
         [[ $out == *"$title"* ]] || fail+=" $title"
     done
     [[ $out == *$'\033[1;36m'* && $out != *"安全警告"* ]] || fail+=" banner"
-    [[ $out == *"Tracker SOCKS5: [启用]"* && $out == *"BT 取消选择即时清理: [禁用]"* ]] || fail+=" proxy"
+    [[ $out == *"bt-tracker-proxy: [启用]"* && $out == *"bt-remove-unselected-file-immediately=false"* ]] || fail+=" proxy"
     [[ $out != *private.example* && $out != *hidden-test* ]] || fail+=" proxy-secret"
     [[ $out == *"SuperNG6 核心: v"* ]] || fail+=" core"
     [[ "${out}" == *"RPC协议: HTTPS"* ]] || fail+=" rpc"
-    [[ "${out}" == *"WebUI端口: 18080 [禁用]"* ]] || fail+=" webui"
-    [[ "${out}" == *"完成任务自动移动: [按规则启用：根目录单文件不移动]"* ]] \
+    [[ "${out}" == *"WEBUI_PORT=18080 · WEBUI=false"* ]] || fail+=" webui"
+    [[ "${out}" == *"move-task=dmof"*"根目录单文件不移动"* ]] \
         || fail+=" setting"
-    [[ "${out}" == *"磁力种子处理: 重命名并备份 [不生效：磁力元数据保存未启用]"* ]] \
+    [[ "${out}" == *"handle-torrent=backup-rename"*"重命名并备份至 /config/backup-torrent [不生效：SMD 未启用]"* ]] \
         || fail+=" dependency"
     [[ "${out}" != *"(Aria2)"* ]] || fail+=" aria2-version"
     [[ "${out}" != *"${secret}"* ]] || fail+=" secret"
@@ -54,20 +54,20 @@ t_startup_banner_contract() {
     # 与核心的配置解析一致：去除键值两端空白，同名键取最后一条。
     printf 'bt-remove-unselected-file-immediately=false\n  bt-remove-unselected-file-immediately = true  \r\n\tbt-tracker-proxy = socks5://private.example:1234 \r\n#bt-tracker-proxy=\n' > "$conf"
     out=$(aria2-helper banner "$conf" "$setting" 2>&1)
-    [[ $out == *"BT 取消选择即时清理: [启用]"* && $out == *"Tracker SOCKS5: [启用]"* && $out != *private.example* ]] || fail+=" whitespace"
+    [[ $out == *"bt-remove-unselected-file-immediately=true"* && $out == *"bt-tracker-proxy: [启用]"* && $out != *private.example* ]] || fail+=" whitespace"
     out=$(BT_TRACKER_PROXY='' aria2-helper banner "$conf" "$setting" 2>&1)
-    [[ $out == *"Tracker SOCKS5: [禁用]"* ]] || fail+=" proxy-override"
+    [[ $out == *"bt-tracker-proxy: [禁用]"* ]] || fail+=" proxy-override"
     printf 'bt-remove-unselected-file-immediately\nbt-tracker-proxy =  \r\nbt-tracker-proxy-user=test\n' > "$conf"
     out=$(aria2-helper banner "$conf" "$setting" 2>&1)
-    [[ $out == *"BT 取消选择即时清理: [启用]"* && $out == *"Tracker SOCKS5: [禁用]"* ]] || fail+=" implicit-boolean"
+    [[ $out == *"bt-remove-unselected-file-immediately=true"* && $out == *"bt-tracker-proxy: [禁用]"* ]] || fail+=" implicit-boolean"
 
     rm -f "${missing}"
     out=$(SECRET=randomXYZ123 aria2-helper banner \
         "${LOG_DIR}/missing-aria2.conf" "${missing}" 2>&1)
-    [[ $out == *"BT 取消选择即时清理: [启用]"* ]] || fail+=" immediate"
+    [[ $out == *"bt-remove-unselected-file-immediately=true"* ]] || fail+=" immediate"
     [[ "${out}" == *"首次配置: 检测到配置文件缺失"* ]] \
         && [[ "${out}" == *"附加下载处理: 本次使用项目默认配置"* ]] \
-        && [[ "${out}" != *"完成任务自动移动:"* ]] \
+        && [[ "${out}" != *"move-task="* ]] \
         || fail+=" first-start"
 
     out=$(SECRET=yourtoken aria2-helper banner "$conf" "$setting" 2>&1)
@@ -108,7 +108,9 @@ MOCK
     export PATH="$LOG_DIR:$PATH"
     if CTU=https://partial.test/list aria2-helper tracker file "$conf"; then die '接受了截断响应'; fi
     same_file "$conf" "$LOG_DIR/saved"
-    CTU='https://partial.test/list, https://valid.test/list' aria2-helper tracker file "$conf"
+    CTU='https://partial.test/list, https://valid.test/list' aria2-helper tracker file "$conf" 2>"$LOG_DIR/partial.log"
+    grep -Fq '自定义来源第 1 项获取失败' "$LOG_DIR/partial.log"
+    if grep -Fq 'partial.test' "$LOG_DIR/partial.log"; then die '日志泄露自定义来源'; fi
     grep -Fxq 'bt-tracker=udp://other.test:2,udp://valid.test:1' "$conf"
     CTU='' aria2-helper tracker file "$conf"
     grep -Fxq 'bt-tracker=udp://valid.test:1,udp://other.test:2' "$conf"

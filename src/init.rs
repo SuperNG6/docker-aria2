@@ -29,7 +29,7 @@ pub fn prepare() -> io::Result<()> {
         }
     }
     Settings::upgrade(Path::new(SETTINGS))
-        .inspect_err(|_| log!(ERROR, "配置", "无法更新配置，保留原配置"))?;
+        .inspect_err(|_| log!(ERROR, "配置", "无法更新配置 {SETTINGS}，保留原文件"))?;
     for name in [
         "aria2.session",
         "dht.dat",
@@ -116,7 +116,12 @@ pub fn write_conf(path: &Path, options: &[(&str, String)]) -> io::Result<()> {
         crate::config::replace(path, &result)?;
     }
     if options.iter().any(|(key, _)| *key == "bt-tracker") {
-        log!(INFO, "Tracker", "✓ 配置文件中的 Tracker 列表已同步");
+        log!(
+            INFO,
+            "Tracker",
+            "✓ 已同步 {} 中的 bt-tracker",
+            path.display()
+        );
     }
     Ok(())
 }
@@ -207,6 +212,8 @@ pub fn service(name: &str) -> io::Result<()> {
             cmd
         }
         "webui" if var("WEBUI", "true") == "true" => {
+            let port = var("WEBUI_PORT", "8080");
+            log!(INFO, "WebUI", "正在启动 AriaNg，监听端口 {port}");
             let mut cmd = Command::new("darkhttpd");
             cmd.args([
                 "/www",
@@ -215,7 +222,7 @@ pub fn service(name: &str) -> io::Result<()> {
                 "--log",
                 "/dev/null",
                 "--port",
-                &var("WEBUI_PORT", "8080"),
+                &port,
             ]);
             cmd
         }
@@ -242,6 +249,17 @@ pub fn service(name: &str) -> io::Result<()> {
             cmd
         }
         "webui" | "aria2b" => {
+            let service = if name == "webui" { "WebUI" } else { "Aria2B" };
+            log!(
+                INFO,
+                service,
+                "服务已禁用（{}）",
+                if name == "webui" {
+                    "WEBUI 未启用"
+                } else {
+                    "A2B 未启用"
+                }
+            );
             let mut cmd = Command::new("s6-svc");
             cmd.args(["-d", "."]);
             cmd

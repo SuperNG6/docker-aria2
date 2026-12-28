@@ -74,7 +74,7 @@ services.d  由 s6 监管 aria2c、webui、aria2b
 
 需要移动时，先在源目录按 POSIX ERE、关键词、扩展名、实际字节数过滤。预检只遍历一次，候选按路径计一次。少于两个真实文件、扫描或正则失败、全部命中时不删文件或空目录。单个 min-size 无效时只忽略该条规则。非空的已知规则键重复时跳过整次过滤和空目录清理。删除前复核设备和 inode，跳过软链接，目录只用非递归删除。单个文件删除失败不阻断移动。
 
-[storage.rs](../src/storage.rs) 对跨盘目标按过滤后的任务大小检查空间。主目标失败时尝试 move-failed，任一目录成功均返回 Moved。原目标失败记 ERROR，回退成功再记 INFO 和实际落点。两次都失败返回 Failed，剩余内容留在原处，已执行的过滤不会撤销。
+[storage.rs](../src/storage.rs) 对跨盘目标按过滤后的任务大小检查空间。主目标成功返回 Moved。失败时先记 ERROR 再尝试 move-failed，回退成功返回 Fallback 并记录实际落点。两次都失败返回 Failed，剩余内容留在原处，已执行的过滤不会撤销。
 
 完成和确认暂停后的整理共用收尾逻辑，移动成功或失败均清理控制文件和匹配分片。只有移动成功后才逐级清理空父目录，止于任务下载目录。回收重名使用时间戳及序号，按最终名称搬运分片。仅主文件回收真正失败时沿用永久删除退路。
 
@@ -86,7 +86,7 @@ services.d  由 s6 监管 aria2c、webui、aria2b
 
 ## 6. Tracker 与 cron
 
-[tracker.rs](../src/tracker.rs) 优先尝试 jsDelivr，再尝试 cf.trackerslist.com。自定义 CTU 支持多个来源，合并成功结果并去重。每个源最多尝试两次，每次限时三秒。拒绝空列表、无效内容及截断传输。全部失败保留旧值。启动时直接更新受管配置，定时调用 `aria2-helper tracker rpc`，只有 changeGlobalOption 的结果为 OK 才算成功。
+[tracker.rs](../src/tracker.rs) 优先尝试 jsDelivr，再尝试 cf.trackerslist.com。自定义 CTU 支持多个来源，合并成功结果并去重。失败的来源按非空地址的顺序从 1 开始编号告警，不打印 URL。每个源最多尝试两次，每次限时三秒。拒绝空列表、无效内容及截断传输。全部失败保留旧值。启动时直接更新受管配置，定时调用 `aria2-helper tracker rpc`，只有 changeGlobalOption 的结果为 OK 才算成功。
 
 30-config 以 [基础周期任务](../root/aria2/conf/rpc-tracker0) 为底稿生成 root crontab。RUT 启用时每天 05:00 更新 Tracker。仅安装且启用 aria2b 时注册服务重启，CRA2B=false 关闭，非法间隔回退两小时。写完后启动 crond。
 

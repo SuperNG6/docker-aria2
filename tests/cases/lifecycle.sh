@@ -241,7 +241,7 @@ stop_task() {
         destination=/downloads/recycle/fixture-task
         same_file /tmp/stopped-keep "${destination}/keep.mp4"
         same_file /tmp/stopped-remove "${destination}/remove.txt"
-        assert '记录回收结果' grep -Fq '成功移动文件到回收站' /config/logs/recycle.log
+        assert '记录回收结果' grep -Fq '已移至 /downloads/recycle:' /config/logs/recycle.log
     elif [ "${mode}" = recycle-conflict ]; then
         # 重名不能覆盖旧内容，也不能落到永久删除退路；新任务以带后缀的名字入站。
         equal OLD "$(cat /downloads/recycle/fixture-task/old)" '回收站旧内容保持不变'
@@ -250,9 +250,10 @@ stop_task() {
         assert '新任务以新名字进入回收站' test -d "${destination}"
         same_file /tmp/stopped-keep "${destination}/keep.mp4"
         same_file /tmp/stopped-remove "${destination}/remove.txt"
-        assert '记录回收结果' grep -Fq "[INFO] [重名回收] 成功移动文件到回收站: /downloads/fixture-task -> ${destination}" /config/logs/recycle.log
+        assert '记录回收结果' grep -Fq "[INFO] [重名回收] 已移至 /downloads/recycle: /downloads/fixture-task -> ${destination}" /config/logs/recycle.log
     elif [ "${mode}" = recycle-failure ]; then
         absent /downloads/recycle/fixture-task
+        assert '永久删除前明确警告' grep -Fq '[WARNING] [回收失败转删除] 回收失败，将尝试永久删除: /downloads/fixture-task' /config/logs/recycle.log
         assert '记录已接受的永久删除退路' grep -Fq '已删除文件' /config/logs/recycle.log
     else
         absent /downloads/recycle/fixture-task
@@ -293,6 +294,7 @@ repeat_active() {
     [ "${progressed}" = true ] || die '任务未在被取消前获得下载进度，场景没有验证到目标现场'
     absent /downloads/peer-task
     absent /downloads/peer-task.aria2
+    assert '去重记录保留目录和清理路径' grep -Fq "completed 中已有同名任务: /downloads/completed/peer-task，将清理重复任务: /downloads/peer-task（GID=$gid）" /config/logs/delete.log
     assert '重复任务清理记录关联任务' grep -Fq "[INFO] [重复任务清理] 重复任务清理完成（GID=$gid）: /downloads/peer-task" /config/logs/delete.log
     equal OLD "$(cat /downloads/completed/peer-task/old)" '已有副本完整'
 }
@@ -311,7 +313,7 @@ recycle_active() {
     for file in "${PEER_FILES[@]}"; do
         assert "回收站保留 ${file}" test -f "/downloads/recycle/peer-task/${file}"
     done
-    assert '记录回收结果' grep -Fq '成功移动文件到回收站' /config/logs/recycle.log
+    assert '记录回收结果' grep -Fq '已移至 /downloads/recycle:' /config/logs/recycle.log
 }
 reserved_directory() {
     local gid

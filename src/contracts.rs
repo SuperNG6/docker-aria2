@@ -138,7 +138,7 @@ fn logs() {
     storage::control(&src);
     let log = read("/config/logs/delete.log");
     assert_eq!(log.lines().count(), 1);
-    assert!(log.contains("[ERROR] [控制文件清理] 删除控制文件失败"));
+    assert!(log.contains("[ERROR] [控制文件清理] 删除 .aria2 控制文件失败"));
     permissions(base.as_path(), 0o755);
     storage::control(&src);
     assert!(read("/config/logs/delete.log").contains("[INFO] [控制文件清理]"));
@@ -210,7 +210,11 @@ fn move_fallback() {
     permissions("/downloads/move-failed", 0o555);
     let run = || events::test_finish(task("/downloads", "fallback", false), HASH);
     assert!(run().is_err());
-    assert!(read("/config/logs/move.log").contains("[ERROR] [移动回退]"));
+    let history = read("/config/logs/move.log");
+    let (primary, fallback) = history.split_once("[ERROR] [移动回退]").unwrap();
+    assert_eq!(primary.matches("[ERROR] [文件移动]").count(), 1);
+    assert!(primary.contains("Permission denied") && fallback.contains("Permission denied"));
+    assert!(!history.contains('\x1b'));
     assert!(src.as_path().join("keep.mp4").exists());
     assert!(!Path::new("/downloads/fallback.aria2").exists() && !parts.exists());
     // 为回退成功的情形重新准备控制文件和分片。
@@ -325,7 +329,7 @@ fn config_crlf() {
     assert_eq!(s.movement(), "true");
     assert_eq!(s.remove(), "recycle");
     let out = Command::new("aria2-helper").arg("banner").output().unwrap();
-    assert!(String::from_utf8_lossy(&out.stdout).contains("完成任务自动移动: [启用]"));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("move-task=true"));
     Settings::upgrade(path).unwrap();
     assert!(!read(path).contains('\r') && read(path).contains("move-task=true\n"));
 }
