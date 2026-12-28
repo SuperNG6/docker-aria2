@@ -61,7 +61,7 @@ bash tests/run.sh superng6/aria2:a2b-latest-s6v3 a2b
 | `cross-device` | 目标 tmpfs 为 32 MiB，源含待过滤的 40 MiB 文件 | 按源路径过滤后通过空间检查，跨盘移动保留内容与所有者，不触发回退 |
 | `move-failure` | completed 对 abc 不可写 | 原任务完整移动至 move-failed，先记录原目标移动失败，再记录回退成功的实际路径 |
 | `repeat` | completed 中已有相同任务目录 | 新任务被取消，旧副本保持完整 |
-| `pause-failure` | 启用暂停整理和内容过滤，两个目标均不可写 | 已命中的文件被过滤，剩余文件、控制文件和有效分片留在原处 |
+| `pause-failure` | 启用暂停整理和内容过滤，两个目标均不可写 | 已命中的文件被过滤，剩余内容留在原处，控制文件和有效分片被清理，其他分片保留，种子仍备份 |
 | `pause-move` | 暂停→恢复→再暂停并保持暂停 | 延迟后只移动一次，内容完整，清理旧控制文件及匹配分片，其他分片保留，任务仍暂停，不记录移动失败 |
 | `pause-disable` / `pause-resume` | hook 等待期间关闭功能或恢复任务 | 整个观察窗口内原文件与控制文件保留 |
 | `recycle` / `delete` | RPC 删除活动任务 | 按配置回收或删除，记录结果，不触碰无关文件 |
@@ -82,7 +82,7 @@ bash tests/run.sh superng6/aria2:a2b-latest-s6v3 a2b
 | `a2b-restart`（仅 a2b） | root 执行 crontab 中的 aria2b 定时重启命令 | 间隔符合 `CRA2B`，aria2b 重启而 aria2c 不受影响 |
 | `lib:*` | abc 调用正式库函数 | 过滤边界（含 min-size 字节比较与 CRLF 规则）、路径等价、种子模式、tracker JSON、横幅脱敏、a2b 协议 |
 | `lib:config-failure` | 禁止 abc 写配置目录 | Rust 升级命令和 20-config 返回失败，旧配置字节不变 |
-| `lib:move-fallback` | 先阻挡两个目录，再放开回退目录 | 两处失败保留源和续传信息，回退成功后才清理，日志区分建目录失败和空间不足 |
+| `lib:move-fallback` | 先阻挡两个目录，再放开回退目录 | 两处失败保留下载内容，成功和失败均清理控制文件及匹配分片，日志区分建目录失败和空间不足 |
 | `lib:config-crlf` | CRLF 行尾的 setting.conf | 开关与横幅识别用户值，升级合并后不残留 CR |
 
 所有生命周期文件场景额外检查两个无关哨兵文件，防止“目标正确、旁边全删了”。

@@ -54,6 +54,10 @@ fn apply(root: &TaskPath, rules: &str) {
 #[ignore]
 fn filter_rules() {
     volume();
+    let mixed = fixture("重复规则", &[("small", 10), ("middle", 200), ("big", 500)]);
+    apply(&mixed, "min-size=20c\nmin-size=300c");
+    assert_eq!(fs::read_dir(mixed.as_path()).unwrap().count(), 3);
+    assert!(read("/config/logs/文件过滤日志.log").contains("重复的过滤规则 min-size"));
     let dir = fixture(
         "广告合集",
         &[
@@ -207,8 +211,16 @@ fn move_fallback() {
     let run = || events::test_finish(task("/downloads", "fallback", false), HASH);
     assert!(run().is_err());
     assert!(read("/config/logs/move.log").contains("[ERROR] [移动回退]"));
-    assert_eq!(read("/downloads/fallback.aria2"), "CONTROL");
-    assert!(src.as_path().join("keep.mp4").exists() && parts.join(&hash).exists());
+    assert!(src.as_path().join("keep.mp4").exists());
+    assert!(!Path::new("/downloads/fallback.aria2").exists() && !parts.exists());
+    // 为回退成功的情形重新准备控制文件和分片。
+    fs::write("/downloads/fallback.aria2", "CONTROL").unwrap();
+    fs::create_dir(parts).unwrap();
+    fs::write(
+        parts.join(&hash),
+        format!("aria2-parts/1 {hash} 0 8192 16384\nDATA"),
+    )
+    .unwrap();
     permissions("/downloads/move-failed", 0o755);
     run().unwrap();
     assert!(!Path::new("/downloads/fallback.aria2").exists() && !parts.exists());

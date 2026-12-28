@@ -12,7 +12,7 @@ ok() { :; }
 ng() { die "$*"; }
 t_startup_banner_contract() {
     hdr "6. 启动信息的数据来源与脱敏"
-    local fail="" conf setting missing out secret
+    local fail="" conf setting missing out secret title
     conf="${LOG_DIR}/startup-aria2.conf"
     setting="${LOG_DIR}/startup-setting.conf"
     missing="${LOG_DIR}/missing-setting.conf"
@@ -35,6 +35,10 @@ t_startup_banner_contract() {
         SMD=false FA=trunc A2B=true CRA2B=false A2B_DISABLE_LOG=true \
         aria2-helper banner "${conf}" "${setting}" 2>&1)
 
+    for title in '📦 镜像信息' '🌐 服务配置' '⚙️  下载核心' '🔄 Tracker 更新' '📂 任务管理' '🛡️  客户端管理' '📚 帮助链接' '✓ 启动配置检查完成'; do
+        [[ $out == *"$title"* ]] || fail+=" $title"
+    done
+    [[ $out == *$'\033[1;36m'* && $out != *"安全警告"* ]] || fail+=" banner"
     [[ $out == *"Tracker SOCKS5: [启用]"* && $out == *"BT 取消选择即时清理: [禁用]"* ]] || fail+=" proxy"
     [[ $out != *private.example* && $out != *hidden-test* ]] || fail+=" proxy-secret"
     [[ $out == *"SuperNG6 核心: v"* ]] || fail+=" core"
@@ -65,6 +69,11 @@ t_startup_banner_contract() {
         && [[ "${out}" == *"附加下载处理: 本次使用项目默认配置"* ]] \
         && [[ "${out}" != *"完成任务自动移动:"* ]] \
         || fail+=" first-start"
+
+    out=$(SECRET=yourtoken aria2-helper banner "$conf" "$setting" 2>&1)
+    [[ $out == *$'\033[1;31m'*'默认 RPC 令牌'*'openssl rand -hex 24'* ]] || fail+=" default-token"
+    out=$(SECRET='' aria2-helper banner "$conf" "$setting" 2>&1)
+    [[ $out == *"RPC 身份验证未启用"* ]] || fail+=" no-token"
 
     if [ -z "${fail}" ]; then
         ok "已有/首次配置展示正确，自定义 SECRET 未泄露"

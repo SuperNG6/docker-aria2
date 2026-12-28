@@ -27,11 +27,27 @@ fn bytes(command: &mut Command, column: usize) -> io::Result<u64> {
     Err(io::Error::other("无法读取磁盘空间信息"))
 }
 
+fn human_size(bytes: u64) -> String {
+    if bytes < 1024 {
+        return format!("{bytes} B");
+    }
+    let units = ["KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
+    let power = bytes.ilog2() / 10;
+    let size = bytes as f64 / (1u64 << (10 * power)) as f64;
+    format!("{size:.2} {}", units[power as usize - 1])
+}
+
 // 沿用镜像中 GNU 工具对目录、硬链接和可用字节的计算，避免对同盘重命名做全树扫描。
 fn check_space(source: &Path, dir: &Path) -> io::Result<()> {
     if fs::symlink_metadata(source)?.dev() == fs::metadata(dir)?.dev() {
         return Ok(());
     }
+    log!(
+        INFO,
+        "移动检查",
+        "检测到跨磁盘移动，正在检查 {} 的可用空间",
+        dir.display()
+    );
     let required = bytes(Command::new("du").args(["-sb", "--"]).arg(source), 0)?;
     let available = bytes(
         Command::new("df")
@@ -39,11 +55,19 @@ fn check_space(source: &Path, dir: &Path) -> io::Result<()> {
             .arg(dir),
         1,
     )?;
+    let sizes = format!(
+        "任务大小 {}，可用空间 {}",
+        human_size(required),
+        human_size(available)
+    );
     if available < required {
-        return Err(io::Error::other(format!(
-            "目标磁盘空间不足，需 {required} 字节，可用 {available} 字节"
-        )));
+        return Err(io::Error::other(format!("目标磁盘空间不足，{sizes}")));
     }
+    log!(
+        INFO,
+        "移动检查",
+        "✓ 空间充足，{sizes}。正在跨盘移动，请耐心等待"
+    );
     Ok(())
 }
 
@@ -73,10 +97,18 @@ fn place(
     // 回退只改变落点。两处都无法接收任务才算移动失败。
     let (path, fallback_reason) = match attempt(primary) {
         Ok(path) => (path, None),
-        Err(reason) => match attempt(fallback) {
-            Ok(path) => (path, Some(reason)),
-            Err(second) => return Placement::Failed(reason, second),
-        },
+        Err(reason) => {
+            log!(
+                WARNING,
+                "移动准备",
+                "主目标不可用（{reason}），尝试移动至 {}",
+                fallback.display()
+            );
+            match attempt(fallback) {
+                Ok(path) => (path, Some(reason)),
+                Err(second) => return Placement::Failed(reason, second),
+            }
+        }
     };
     Placement::Moved {
         path,
@@ -91,6 +123,7 @@ pub fn complete(source: &TaskPath) -> Option<Placement> {
         return None;
     }
     let name = path.file_name()?;
+    log!(INFO, "移动准备", "开始移动任务文件: {}", path.display());
     Some(place(
         &source.target_dir(&primary)?,
         Path::new("/downloads/move-failed"),
@@ -252,6 +285,13 @@ pub fn recycle(task: &Task, hash: Option<&str>) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn display_sizes() {
+        assert_eq!(human_size(512), "512 B");
+        assert_eq!(human_size(1536), "1.50 KiB");
+        assert_eq!(human_size(1 << 40), "1.00 TiB");
+        assert_eq!(human_size(u64::MAX), "16.00 EiB");
+    }
     #[test]
     fn fallback_only_after_primary_failure() {
         let first = Path::new("primary");

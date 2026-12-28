@@ -71,6 +71,10 @@ impl Event<'_> {
         bt::torrent(&self.task, self.hash, self.settings.torrent())
     }
 
+    fn card(&self, title: &str, target: bool) {
+        crate::log::task(title, self.gid, self.count, &self.task, target);
+    }
+
     fn start(&self) -> io::Result<()> {
         if !self.settings.dedup() || !self.task.completed_dir.as_ref().is_some_and(|d| d.is_dir()) {
             return Ok(());
@@ -117,10 +121,18 @@ impl Event<'_> {
                 storage::control(&task.source);
                 Ok(())
             }
-            "recycle" => storage::recycle(task, self.hash),
-            "delete" => storage::remove(task, self.hash)
-                .inspect(|_| log!(INFO, "永久删除", "文件删除成功: {}", src.display()))
-                .inspect_err(|e| log!(ERROR, "永久删除", "文件删除失败: {}（{e}）", src.display())),
+            "recycle" => {
+                self.card("♻ 任务停止 · 移入回收站", true);
+                storage::recycle(task, self.hash)
+            }
+            "delete" => {
+                self.card("🗑 任务停止 · 永久删除", false);
+                storage::remove(task, self.hash)
+                    .inspect(|_| log!(INFO, "永久删除", "文件删除成功: {}", src.display()))
+                    .inspect_err(|e| {
+                        log!(ERROR, "永久删除", "文件删除失败: {}（{e}）", src.display())
+                    })
+            }
             _ => {
                 log!(WARNING, "配置", "未知的停止策略，保留原文件和种子");
                 return Ok(());
@@ -146,78 +158,105 @@ impl Event<'_> {
             }
         };
         let moving = enabled && !src.starts_with(COMPLETE);
-        if moving {
-            log!(
-                INFO,
-                "任务信息",
-                "移动任务文件 GID={} 任务位置: {} 首个文件位置: {} 任务文件数量: {}",
-                self.gid,
-                src.display(),
-                t.first.display(),
-                self.count
+        let result = if moving {
+            self.card(
+                if paused {
+                    "⏸ 任务暂停 · 移动文件"
+                } else {
+                    "📦 任务完成 · 移动文件"
+                },
+                true,
             );
-            if self.settings.filter() {
-                filter::apply(&t.source, self.settings.empty_dirs());
-            }
-            let result =
-                storage::complete(&t.source).ok_or_else(|| io::Error::other("无法确认移动结果"))?;
-            let failed = |why: &str| {
+            self.move_files()
+        } else {
+            if enabled {
                 log!(
-                    ERROR,
-                    "文件移动",
-                    "文件移动失败: {} -> {}（{why}）",
-                    src.display(),
-                    t.target.display()
-                )
-            };
-            match result {
-                Placement::Moved {
-                    path,
-                    fallback_reason,
-                } => {
-                    if let Some(reason) = fallback_reason {
-                        failed(&reason);
-                        log!(
-                            INFO,
-                            "移动回退",
-                            "已将文件移动至: {} -> {}",
-                            src.display(),
-                            path.display()
-                        );
-                    } else {
-                        log!(
-                            INFO,
-                            "文件移动",
-                            "已移动文件至目标文件夹: {} -> {}",
-                            src.display(),
-                            path.display()
-                        );
-                    }
-                }
-                Placement::Failed(primary, second) => {
-                    failed(&primary);
-                    log!(
-                        ERROR,
-                        "移动回退",
-                        "移动到 /downloads/move-failed 依然失败: {}（{second}）",
-                        src.display()
-                    );
-                    return Err(io::Error::other("任务移动失败，保留控制文件和分片"));
-                }
+                    INFO,
+                    "移动检查",
+                    "任务已位于 completed 内，不再移动: {}",
+                    src.display()
+                );
             }
-        }
+            Ok(())
+        };
+        // 进入终结整理后，移动结果只决定文件落点，不影响控制文件和分片清理。
         storage::control(&t.source);
         bt::parts(t, self.hash, None);
-        if moving {
+        if moving && result.is_ok() {
             storage::prune(t);
+        }
+        result
+    }
+
+    fn move_files(&self) -> io::Result<()> {
+        let t = &self.task;
+        let src = t.source.as_path();
+        if self.settings.filter() {
+            filter::apply(&t.source, self.settings.empty_dirs());
+        }
+        let result =
+            storage::complete(&t.source).ok_or_else(|| io::Error::other("无法确认移动结果"))?;
+        let failed = |why: &str| {
+            log!(
+                ERROR,
+                "文件移动",
+                "文件移动失败: {} -> {}（{why}）",
+                src.display(),
+                t.target.display()
+            )
+        };
+        match result {
+            Placement::Moved {
+                path,
+                fallback_reason,
+            } => {
+                if let Some(reason) = fallback_reason {
+                    failed(&reason);
+                    log!(
+                        INFO,
+                        "移动回退",
+                        "已将文件移动至: {} -> {}",
+                        src.display(),
+                        path.display()
+                    );
+                } else {
+                    log!(
+                        INFO,
+                        "文件移动",
+                        "已移动文件至目标文件夹: {} -> {}",
+                        src.display(),
+                        path.display()
+                    );
+                }
+            }
+            Placement::Failed(primary, second) => {
+                failed(&primary);
+                log!(
+                    ERROR,
+                    "移动回退",
+                    "移动到 /downloads/move-failed 依然失败: {}（{second}）",
+                    src.display()
+                );
+                return Err(io::Error::other(format!(
+                    "任务移动失败，请检查原位置: {}",
+                    src.display()
+                )));
+            }
         }
         Ok(())
     }
 
     fn pause(mut self) -> io::Result<()> {
+        log!(INFO, "暂停任务", "30 秒后确认暂停状态（GID={}）", self.gid);
         sleep(Duration::from_secs(30));
         self.settings = Settings::load(Path::new(SETTINGS))?;
         if !self.settings.pause() {
+            log!(
+                INFO,
+                "暂停任务",
+                "暂停移动已关闭，取消整理（GID={}）",
+                self.gid
+            );
             return Ok(());
         }
         let lock = File::options()
@@ -258,8 +297,9 @@ impl Event<'_> {
             return Ok(());
         }
         self.task.validate_dirs()?;
-        self.finish(true)?;
-        self.torrent()
+        // 两项独立执行，即使移动失败也按策略处理种子。
+        let result = self.finish(true);
+        result.and(self.torrent())
     }
 }
 

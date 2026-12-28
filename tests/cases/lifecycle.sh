@@ -155,18 +155,24 @@ pause_task() {
     cp /downloads/fixture-task/remove.txt /tmp/paused-remove
     case "${mode}" in
         pause-failure)
-            # 移动失败不撤销过滤，控制文件和分片仍需保留。
+            # 移动失败不撤销过滤，确认暂停后仍清理控制文件、有效分片并处理种子。
             hash=$(torrent_hash multi) || die '读取暂停任务哈希失败'
+            setting handle-torrent backup
+            printf 'META' > "/downloads/$hash.torrent"
             mkdir -p "$dir" /downloads/move-failed
+            printf 'KEEP' > "$dir/other"
             printf 'aria2-parts/1 %s.2 5 7 16384\nDATA' "$hash" > "$dir/$hash.2"
             chmod a-w /downloads/completed /downloads/move-failed
             setting content-filter true
             printf 'exclude-file=txt\n' > /config/文件过滤.conf
             eventually 50 '回退也失败' grep -Fq '依然失败' /config/logs/move.log
             eventually 15 '暂停整理退出' hook_idle
-            assert '保留控制文件' test -f /downloads/fixture-task.aria2
+            absent /downloads/fixture-task.aria2
             absent /downloads/completed/fixture-task
-            assert '保留本任务分片' test -f "$dir/$hash.2"
+            absent "$dir/$hash.2"
+            equal KEEP "$(cat "$dir/other")" '移动失败也不碰其他分片'
+            absent "/downloads/$hash.torrent"
+            equal META "$(cat "/config/backup-torrent/$hash.torrent")" '移动失败仍备份种子'
             same_file /tmp/paused-keep /downloads/fixture-task/keep.mp4
             absent /downloads/fixture-task/remove.txt
             absent /downloads/move-failed/fixture-task ;;

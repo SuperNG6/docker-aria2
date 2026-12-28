@@ -54,7 +54,7 @@ impl Rules {
                         );
                         0
                     });
-                    continue;
+                    String::new()
                 }
                 "include-file" | "exclude-file" => format!(r".*\.({value})"),
                 "keyword-file" => format!(".*/[^/]*({value})[^/]*"),
@@ -66,7 +66,7 @@ impl Rules {
                 _ => continue,
             };
             if !seen.insert(key) {
-                return Err(io::Error::other("重复的过滤规则"));
+                return Err(io::Error::other(format!("重复的过滤规则 {key}")));
             }
             if !pattern.is_empty() {
                 rules
@@ -102,7 +102,7 @@ impl Candidate {
             ino: meta.ino(),
         }
     }
-    fn delete(self, dir: bool) {
+    fn delete(self, dir: bool) -> io::Result<bool> {
         let path = self.path;
         let category = if dir {
             "空目录清理"
@@ -120,17 +120,24 @@ impl Candidate {
             }
         });
         match result {
-            Ok(()) => log!(INFO, category, "已过滤删除: {}", path.display()),
-            Err(e) if dir && e.kind() == io::ErrorKind::DirectoryNotEmpty => {}
-            Err(e) => log!(ERROR, category, "过滤删除失败: {}（{e}）", path.display()),
+            Ok(()) => {
+                log!(INFO, category, "已过滤删除: {}", path.display());
+                Ok(true)
+            }
+            Err(e) if dir && e.kind() == io::ErrorKind::DirectoryNotEmpty => Ok(false),
+            Err(e) => {
+                log!(ERROR, category, "过滤删除失败: {}（{e}）", path.display());
+                Err(e)
+            }
         }
     }
 }
 
 enum Plan {
     Skip,
-    Blocked,
+    Blocked(usize),
     Ready {
+        total: usize,
         files: Vec<Candidate>,
         dirs: Vec<Candidate>,
     },
@@ -139,6 +146,7 @@ fn scan(root: &Path, rules: &Rules, empty: bool) -> io::Result<Plan> {
     if !fs::symlink_metadata(root)?.is_dir() {
         return Ok(Plan::Skip);
     }
+    log!(INFO, "过滤检查", "正在检查任务文件: {}", root.display());
     let mut pending = vec![root.to_owned()];
     let mut files = Vec::new();
     let mut dirs = Vec::new();
@@ -165,9 +173,9 @@ fn scan(root: &Path, rules: &Rules, empty: bool) -> io::Result<Plan> {
         return Ok(Plan::Skip);
     }
     if files.len() == total {
-        return Ok(Plan::Blocked);
+        return Ok(Plan::Blocked(total));
     }
-    Ok(Plan::Ready { files, dirs })
+    Ok(Plan::Ready { total, files, dirs })
 }
 pub fn apply(source: &TaskPath, empty: bool) {
     let root = source.as_path();
@@ -176,10 +184,10 @@ pub fn apply(source: &TaskPath, empty: bool) {
         .and_then(|rules| scan(root, &rules, empty));
     match plan {
         Ok(Plan::Skip) => {}
-        Ok(Plan::Blocked) => log!(
+        Ok(Plan::Blocked(total)) => log!(
             WARNING,
             "过滤保护",
-            "过滤规则会删除当前任务全部文件，已跳过本次文件过滤: {}",
+            "过滤规则会删除当前任务全部文件（{total} 个），已跳过本次文件过滤: {}",
             root.display()
         ),
         Err(e) => log!(
@@ -188,13 +196,37 @@ pub fn apply(source: &TaskPath, empty: bool) {
             "无法预检过滤结果，已跳过本次过滤: {}（{e}）",
             root.display()
         ),
-        Ok(Plan::Ready { files, dirs }) => {
-            for file in files {
-                file.delete(false);
-            }
+        Ok(Plan::Ready {
+            total,
+            files,
+            mut dirs,
+        }) => {
+            let (mut removed, mut cleared, mut failed) = (0usize, 0usize, 0usize);
             // 子目录后发现，逆序只用 rmdir 清空，绝不递归删除目录。
-            for dir in dirs.into_iter().rev() {
-                dir.delete(true);
+            dirs.reverse();
+            for (dir, candidates) in [(false, files), (true, dirs)] {
+                for item in candidates {
+                    match item.delete(dir) {
+                        Ok(true) if dir => cleared += 1,
+                        Ok(true) => removed += 1,
+                        Ok(false) => {}
+                        Err(_) => failed += 1,
+                    }
+                }
+            }
+            let summary = format!(
+                "{} · 扫描 {total} 个文件，删除 {removed} 个，保留 {} 个，清理空目录 {cleared} 个",
+                root.display(),
+                total - removed
+            );
+            if failed == 0 {
+                log!(INFO, "过滤结果", "✓ {summary}");
+            } else {
+                log!(
+                    WARNING,
+                    "过滤结果",
+                    "{summary}，{failed} 项失败，详见 /config/logs/文件过滤日志.log"
+                );
             }
         }
     }
@@ -215,6 +247,12 @@ mod tests {
         }
         for s in ["", "-1", "5X", "1.5M", "17179869184G"] {
             assert_eq!(minimum(s), None);
+        }
+    }
+    #[test]
+    fn duplicate_minimum_blocks_filtering() {
+        for rules in ["min-size=20c\nmin-size=300c", "min-size=300c\nmin-size=20c"] {
+            assert!(Rules::parse(rules).is_err());
         }
     }
     #[test]

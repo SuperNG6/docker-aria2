@@ -115,6 +115,9 @@ pub fn write_conf(path: &Path, options: &[(&str, String)]) -> io::Result<()> {
     if result != text {
         crate::config::replace(path, &result)?;
     }
+    if options.iter().any(|(key, _)| *key == "bt-tracker") {
+        log!(INFO, "Tracker", "✓ 配置文件中的 Tracker 列表已同步");
+    }
     Ok(())
 }
 
@@ -166,6 +169,7 @@ pub fn configure() -> io::Result<()> {
         && var("A2B", "false") == "true"
         && let Some(hours) = restart_hours(&var("CRA2B", "2h"))
     {
+        log!(INFO, "Aria2B", "计划每 {hours} 小时重启服务");
         cron.push_str(&format!(
             "0 */{hours} * * * s6-svc -r /var/run/s6/services/aria2b # restart-aria2b\n"
         ));
@@ -217,11 +221,18 @@ pub fn service(name: &str) -> io::Result<()> {
         }
         "aria2b" if var("A2B", "false") == "true" => {
             let url = rpc::address(secure(&fs::read_to_string(CONF)?));
-            for _ in 0..30 {
+            log!(INFO, "Aria2B", "服务已启用，等待 Aria2 RPC 就绪");
+            let ready = (0..30).any(|_| {
                 if rpc::ready(&url) {
-                    break;
+                    return true;
                 }
                 sleep(Duration::from_secs(1));
+                false
+            });
+            if ready {
+                log!(INFO, "Aria2B", "✓ Aria2 RPC 已就绪");
+            } else {
+                log!(WARNING, "Aria2B", "未确认 RPC 就绪，继续启动 Aria2B");
             }
             let mut cmd = Command::new("aria2b");
             cmd.args(["-c", CONF, "-u", &url, "-s", &secret]);
