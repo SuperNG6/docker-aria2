@@ -5,8 +5,6 @@ FROM superng6/alpine:${ALPINE_VERSION}-s6v3 AS base-s6v3
 
 FROM base-${S6_VERSION} AS builder
 
-RUN apk add --no-cache unzip
-
 RUN case "$(uname -m)" in \
          x86_64)        ARCH=amd64 ;; \
          aarch64)       ARCH=arm64 ;; \
@@ -36,7 +34,8 @@ RUN LATEST_URL=$(curl -fsSL -o /dev/null -w '%{url_effective}' \
     && [ -n "${VER}" ] \
     && curl -fsSL -o /tmp/ariang.zip \
        "https://github.com/SuperNG6/AriaNg/releases/download/${VER}/AriaNg-${VER}-AllInOne.zip" \
-    && unzip -o /tmp/ariang.zip -d /tmp \
+    && busybox unzip -p /tmp/ariang.zip index.html > /tmp/index.html \
+    && test -s /tmp/index.html \
     && echo "${VER}" > /tmp/ariang.ver
 
 
