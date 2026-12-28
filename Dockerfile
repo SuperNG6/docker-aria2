@@ -7,20 +7,36 @@ FROM superng6/alpine:${ALPINE_VERSION}-s6v3 AS base-s6v3
 FROM --platform=$BUILDPLATFORM rust:1.90-alpine AS helper
 ARG TARGETARCH
 ARG TARGETVARIANT
-WORKDIR /build
-COPY Cargo.toml Cargo.lock ./
-COPY src/ src/
-COPY root/aria2/conf/setting.conf root/aria2/conf/setting.conf
-RUN case "$TARGETARCH/$TARGETVARIANT" in \
+RUN --mount=type=bind,source=src,target=/build/src \
+    --mount=type=bind,source=Cargo.toml,target=/build/Cargo.toml \
+    --mount=type=bind,source=Cargo.lock,target=/build/Cargo.lock \
+    --mount=type=bind,source=root/aria2/conf/setting.conf,target=/build/root/aria2/conf/setting.conf \
+    cd /build && case "$TARGETARCH/$TARGETVARIANT" in \
         amd64/) target=x86_64-unknown-linux-musl ;; \
         arm64/*) target=aarch64-unknown-linux-musl ;; \
         arm/v7) target=armv7-unknown-linux-musleabihf ;; \
         386/) target=i686-unknown-linux-musl ;; \
         *) exit 1 ;; \
     esac \
+    && echo "$target" > /rust-target \
     && rustup target add "$target" \
-    && RUSTFLAGS="-C linker=rust-lld" cargo build --release --locked --target "$target" \
-    && cp "target/$target/release/aria2-helper" /aria2-helper
+    && CARGO_TARGET_DIR=/tmp/target RUSTFLAGS="-C linker=rust-lld" cargo build --release --locked --target "$target" \
+    && cp "/tmp/target/$target/release/aria2-helper" /aria2-helper
+
+# 独立测试程序由 tests/run.sh 导出并注入匿名测试卷，发布阶段不依赖此层。
+FROM helper AS contract-build
+RUN --mount=type=bind,source=src,target=/build/src \
+    --mount=type=bind,source=Cargo.toml,target=/build/Cargo.toml \
+    --mount=type=bind,source=Cargo.lock,target=/build/Cargo.lock \
+    --mount=type=bind,source=root/aria2/conf/setting.conf,target=/build/root/aria2/conf/setting.conf \
+    cd /build \
+    && target=$(cat /rust-target) \
+    && CARGO_TARGET_DIR=/tmp/target RUSTFLAGS="-C linker=rust-lld" cargo test --locked --target "$target" --bin aria2-helper --no-run \
+    && find "/tmp/target/$target/debug/deps" -type f -name 'aria2_helper-*' -perm -100 -exec cp {} /contracts \; \
+    && test -x /contracts
+
+FROM scratch AS contracts
+COPY --from=contract-build /contracts /contracts
 
 FROM base-${S6_VERSION} AS builder
 
@@ -77,9 +93,11 @@ COPY --from=builder /tmp/aria2c /usr/local/bin/aria2c
 COPY --from=builder /tmp/core.version /tmp/build-info.json /aria2/
 
 # 公共依赖：curl/wget 由基础镜像提供，此处只补基础镜像没有的包
-RUN apk add --no-cache darkhttpd jq findutils \
+RUN apk add --no-cache darkhttpd \
     && test -s /etc/ssl/certs/ca-certificates.crt \
-    && chmod a+x /usr/local/bin/aria2c
+    && chmod a+x /usr/local/bin/aria2c \
+    && mkdir -p /aria2/scripts \
+    && for hook in start completed pause stop; do ln -s /usr/local/bin/aria2-helper "/aria2/scripts/$hook.sh" || exit 1; done
 
 # a2b 变体：装额外包 + 拉 aria2b 二进制；standard 直接删空服务目录
 RUN if [ "${VARIANT}" = "a2b" ]; then \

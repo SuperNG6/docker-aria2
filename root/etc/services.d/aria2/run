@@ -1,25 +1,2 @@
-#!/usr/bin/with-contenv bash
-# aria2c 服务启动脚本（由 s6-overlay 管理，崩溃后自动重启）
-# s6-setuidgid abc：以非 root 的 abc 用户运行，避免下载文件权限问题
-# 用数组装命令行参数：变量统一加引号，SECRET 含空格或特殊字符也能完整传入
-# SECRET 为空时不带 --rpc-secret 参数（aria2c 视为不启用密钥）
-
-ARGS=(
-    s6-setuidgid abc aria2c
-    --conf-path=/config/aria2.conf
-    --disk-cache="$CACHE"
-    --quiet="$QUIET"
-)
-
-[ -n "$SECRET" ] && ARGS+=(--rpc-secret="$SECRET")
-
-# 代理地址仅在本次运行覆盖配置，显式空串取消代理。认证信息只从配置文件读取。
-if [[ -v BT_TRACKER_PROXY ]]; then
-    ARGS+=(--bt-tracker-proxy="$BT_TRACKER_PROXY")
-fi
-[ -z "${BT_TRACKER_PROXY_REMOTE_DNS:-}" ] || ARGS+=(--bt-tracker-proxy-remote-dns="$BT_TRACKER_PROXY_REMOTE_DNS")
-[ -z "${BT_TRACKER_PROXY_UDP:-}" ] || ARGS+=(--bt-tracker-proxy-udp="$BT_TRACKER_PROXY_UDP")
-
-exec "${ARGS[@]}" \
-    > /dev/stdout \
-    2> /dev/stderr
+#!/usr/bin/with-contenv sh
+exec /usr/local/bin/aria2-helper service aria2

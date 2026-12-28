@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 TESTS=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+export PATH="$TESTS:$PATH"
 CASE=${1:?需要场景名称}
 . "${TESTS}/lib/assert.sh"
 . "${TESTS}/lib/runtime.sh"

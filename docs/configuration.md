@@ -66,7 +66,7 @@ docker run -d --name aria2 --restart unless-stopped \
 | `A2B` | a2b 版为 `true` | 启用 aria2b，仅 a2b 版可用 |
 | `A2B_DISABLE_LOG` / `CRA2B` | `false` / `2h` | 关闭 aria2b 日志 / 定时重启间隔，间隔设为 `false` 可禁用重启 |
 
-启动脚本会重设 `on-download-*`，并按环境变量写入 `rpc-listen-port`、`dht-listen-port`、`listen-port`、`bt-save-metadata` 和 `file-allocation`。启用 `UT` 时也会更新 `bt-tracker`。请通过对应变量修改这些设置。
+启动时会重设 `on-download-*`，并按环境变量写入 `rpc-listen-port`、`dht-listen-port`、`listen-port`、`bt-save-metadata` 和 `file-allocation`。启用 `UT` 时也会更新 `bt-tracker`。请通过对应变量修改这些设置。
 
 ### RPC 加密
 
@@ -111,7 +111,7 @@ docker run -d --name aria2 --restart unless-stopped \
 | HTTP 重试 | `max-tries=10`，`retry-wait=10`，四个 `retry-on-*` 开关均开启 | 400、403、406、429 等响应触发延迟重试，含首次请求最多尝试 10 次。若希望永久拒绝尽快失败，关闭对应开关并关闭 `retry-on-unknown`。 |
 | HTTP 请求头 | `http-want-digest=false` | 默认不主动发送 Want-Digest。 |
 
-**下载和做种期间请保留同级的 `<任务名>.aria2.parts/`。** 其中的共享分片用于续传、校验和做种。默认停止策略 `rmaria` 保留这些分片。完成（做种结束）或暂停整理时，过滤后的任务移入 `completed` 或 `move-failed` 后才清理原处的 `.aria2` 和有效分片。两处都失败时，剩余文件、控制文件和分片留在原处，已过滤删除的文件不会恢复。正常完成但无需移动时仍会就地清理。回收或删除任务时，脚本只处理与当前种子匹配的分片。目标重名或移动失败时，原分片会保留并记录警告。即时清理的文件保护范围仅限核心的取消勾选操作，用户开启的内容过滤和删除任务仍按 `setting.conf` 执行。
+**下载和做种期间请保留同级的 `<任务名>.aria2.parts/`。** 其中的共享分片用于续传、校验和做种。默认停止策略 `rmaria` 保留这些分片。完成（做种结束）或暂停整理时，过滤后的任务移入 `completed` 或 `move-failed` 后才清理原处的 `.aria2` 和有效分片。两处都失败时，剩余文件、控制文件和分片留在原处，已过滤删除的文件不会恢复。正常完成但无需移动时仍会就地清理。回收或删除任务时，程序只处理与当前种子匹配的分片。目标重名或移动失败时，原分片会保留并记录警告。即时清理的文件保护范围仅限核心的取消勾选操作，用户开启的内容过滤和删除任务仍按 `setting.conf` 执行。
 
 开发版配合 [AriaNg 2.3.0](https://github.com/SuperNG6/AriaNg/releases/tag/2.3.0) 或更新版本，可在「BitTorrent 设置」中为新任务选择保留文件、完成后删除或取消选择时立即清理。小文件过滤沿用任务的清理模式。全局变更只影响之后创建的任务。新建任务时也可以单独填写 Tracker 代理地址。HTTP 设置支持超过 16 路连接、`256K` 分片和扩展重试。
 

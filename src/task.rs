@@ -4,7 +4,7 @@ use std::path::{Component, Path, PathBuf};
 
 const ROOT: &str = "/downloads";
 
-fn normalize(path: &Path) -> Option<PathBuf> {
+pub fn normalize(path: &Path) -> Option<PathBuf> {
     if !path.is_absolute() {
         return None;
     }
@@ -53,15 +53,39 @@ impl TaskPath {
 
 #[derive(Debug)]
 pub struct Task {
-    dir: PathBuf,
-    first: PathBuf,
-    source: TaskPath,
-    target: PathBuf,
-    name: OsString,
-    completed_dir: Option<PathBuf>,
+    pub dir: PathBuf,
+    pub first: PathBuf,
+    pub source: TaskPath,
+    pub target: PathBuf,
+    pub name: OsString,
+    pub completed_dir: Option<PathBuf>,
 }
 
 impl Task {
+    /// 防止父目录链接将操作引到其他任务或卷外。任务尚未创建的部分允许缺失。
+    pub fn validate_dirs(&self) -> std::io::Result<()> {
+        for path in [self.source.as_path().parent(), Some(self.target.as_path())]
+            .into_iter()
+            .flatten()
+        {
+            for dir in path.ancestors().take_while(|p| *p != Path::new(ROOT)) {
+                match std::fs::symlink_metadata(dir) {
+                    Ok(m) if m.is_symlink() => {
+                        return Err(std::io::Error::other("任务路径经过软链接，跳过处理"));
+                    }
+                    Ok(_) => {}
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                        ) => {}
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// HTTP 的 out 可以含分类目录。只有多文件任务或带子目录的 BT 才整目录操作。
     pub fn resolve(
         dir: &Path,
@@ -77,6 +101,7 @@ impl Task {
             return None;
         }
         let dir = normalize(dir)?;
+        dir.strip_prefix(ROOT).ok()?;
         let first = normalize(first)?;
         let relative = first.strip_prefix(&dir).ok()?;
         let top = relative.components().next()?;
@@ -102,18 +127,6 @@ impl Task {
             name,
             completed_dir,
         })
-    }
-
-    /// 过渡期由事件入口接收六个 NUL 分隔字段。
-    pub fn fields(self) -> [OsString; 6] {
-        [
-            self.dir.into(),
-            self.first.into(),
-            self.source.0.into(),
-            self.target.into(),
-            self.name,
-            self.completed_dir.unwrap_or_default().into(),
-        ]
     }
 }
 

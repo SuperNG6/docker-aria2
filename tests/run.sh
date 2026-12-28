@@ -39,6 +39,7 @@ docker image inspect "${IMAGE}" >/dev/null || { echo "请先通过 build.sh 构�
 RUN_ID="aria2-test-$(date +%s)-$$"
 LABEL="aria2-test-run=${RUN_ID}"
 TLS_DIR=""
+TOOLS=$(mktemp -d)
 ARTIFACTS=${TEST_ARTIFACTS:-"${TMPDIR:-/tmp}/${RUN_ID}"}
 mkdir -p "${ARTIFACTS}"
 # 按标签清理本次运行的全部容器，中断时也不残留并行场景。
@@ -47,11 +48,37 @@ cleanup() {
     mapfile -t pids < <(jobs -p)
     ((${#pids[@]} == 0)) || kill "${pids[@]}" 2>/dev/null || true
     docker ps -aq --filter "label=${LABEL}" | xargs -r docker rm -fv >/dev/null 2>&1 || true
+    rm -rf -- "$TOOLS"
     [ -z "${TLS_DIR}" ] || rm -rf -- "${TLS_DIR}"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+
+# 只给测试驱动提供 jq，不改变镜像和正式 hook 的 PATH。
+arch=$(docker image inspect "$IMAGE" --format '{{.Architecture}}')
+case "$arch" in
+    amd64) checksum=020468de7539ce70ef1bceaf7cde2e8c4f2ca6c3afb84642aabc5c97d9fc2a0d ;;
+    arm64) checksum=6bc62f25981328edd3cfcfe6fe51b073f2d7e7710d7ef7fcdac28d4e384fc3d4 ;;
+    arm) arch=armhf; checksum=ac304e50cf7cd24933d83dc7d0e4f79892a71a92fb02336d4ecaffa8933760bd ;;
+    *) echo "未知测试平台 $arch" >&2; exit 2 ;;
+esac
+if [ -n "${TEST_JQ:-}" ]; then
+    cp "$TEST_JQ" "$TOOLS/jq"
+else
+    curl -fsSL "https://github.com/jqlang/jq/releases/download/jq-1.8.1/jq-linux-$arch" -o "$TOOLS/jq"
+fi
+printf '%s  %s\n' "$checksum" "$TOOLS/jq" | sha256sum -c -
+chmod 755 "$TOOLS/jq"
+if [[ $SELECT == all || $SELECT == lib:* ]]; then
+    if [ -n "${TEST_CONTRACTS:-}" ]; then
+        cp "$TEST_CONTRACTS" "$TOOLS/contracts"
+    else
+        platform="linux/$arch"
+        if [[ $arch == armhf ]]; then platform=linux/arm/v7; fi
+        docker build --target contracts --output "type=local,dest=$TOOLS" --platform "$platform" "$TESTS/.."
+    fi
+fi
 
 # rpc-tls 使用宿主临时生成的自签证书；放在诊断目录之外并在退出时删除，
 # 私钥既不进仓库，也不会随 CI 失败诊断一起上传。
@@ -68,7 +95,7 @@ fi
 diagnose() {
     local container=$1 destination=$2
     docker logs "${container}" > "${destination}/container.log" 2>&1 || true
-    docker exec "${container}" sh -c 'ps -ef; cat /config/setting.conf; find /downloads -maxdepth 4 -ls' \
+    docker exec "${container}" sh -c 'ps -ef; cat /config/setting.conf; find /downloads -maxdepth 4 -print' \
         > "${destination}/state.log" 2>&1 || true
     docker cp "${container}:/config/logs" "${destination}/logs" >/dev/null 2>&1 || true
 }
@@ -123,6 +150,8 @@ start_container() {
     if [ -n "${TEST_ROOTFS:-}" ]; then docker cp "${TEST_ROOTFS}/." "${container}:/" || return 1; fi
     docker cp "${TESTS}" "${container}:/tmp/tests" || return 1
     if [ "${name}" = rpc-tls ]; then docker cp "${TLS_DIR}" "${container}:/tmp/tests/tls" || return 1; fi
+    docker cp "$TOOLS/jq" "${container}:/tmp/tests/jq" || return 1
+    if [[ $name == lib:* ]]; then docker cp "$TOOLS/contracts" "${container}:/tmp/tests/contracts" || return 1; fi
     docker start "${container}" >/dev/null
 }
 # 在后台子 shell 中运行一个场景；结果写入 result 文件，由主进程汇总。

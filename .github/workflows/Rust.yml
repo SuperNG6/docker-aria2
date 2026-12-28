@@ -25,3 +25,41 @@ jobs:
           for platform in linux/amd64 linux/arm64 linux/arm/v7; do
             docker build --platform "$platform" --target helper .
           done
+
+  # 重构分支只做验证，沿用 dev 分支手动发布镜像的流程。
+  runtime:
+    if: github.ref == 'refs/heads/rust'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        s6: [s6v2, s6v3]
+        variant: [standard, a2b]
+        platform: [linux/amd64, linux/arm64, linux/arm/v7]
+    env:
+      TEST_PLATFORM: ${{ matrix.platform }}
+      VARIANT: ${{ matrix.variant }}
+      TEST_ARTIFACTS: /tmp/aria2-tests
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-qemu-action@v4
+        if: matrix.platform != 'linux/amd64'
+      - name: 构建本地测试镜像
+        run: |
+          a2b=false
+          if [ "$VARIANT" = a2b ]; then a2b=true; fi
+          docker build --platform "$TEST_PLATFORM" --build-arg "S6_VERSION=${{ matrix.s6 }}" \
+            --build-arg "VARIANT=$VARIANT" --build-arg "A2B_DEFAULT=$a2b" -t aria2:test .
+          docker run --platform "$TEST_PLATFORM" --rm --entrypoint /bin/sh aria2:test -ec \
+            '! apk info -e jq && ! apk info -e findutils && test -x /aria2/scripts/completed.sh'
+      - name: amd64 完整回归，ARM 真实 HTTP 下载与移动
+        run: |
+          scenario=http
+          if [ "$TEST_PLATFORM" = linux/amd64 ]; then scenario=all; fi
+          bash tests/run.sh aria2:test "$VARIANT" "$scenario"
+      - name: 输出失败诊断
+        if: failure()
+        run: |
+          if [ -d "$TEST_ARTIFACTS" ]; then
+            find "$TEST_ARTIFACTS" -name container.log -exec tail -n 60 {} \;
+          fi

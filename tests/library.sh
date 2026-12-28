@@ -1,42 +1,119 @@
 #!/usr/bin/env bash
-# 每次仅执行一组；由宿主入口为下一组启动新的 Bash，避免全局变量相互污染。
-set -o pipefail
+# 配置展示和 Tracker 从安装好的入口验证，库测试用同版本 Rust 测试程序。
+set -eo pipefail
 TESTS=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 CASE=${1:?需要库测试组名称}
 . "${TESTS}/lib/assert.sh"
 equal "$(id -u abc)" "$(id -u)" '库测试必须由 abc 执行'
-TEST_ROOT=$(mktemp -d /downloads/lib-test.XXXXXX) || die '无法创建测试目录'
-LOG_DIR=$(mktemp -d /tmp/lib-test.XXXXXX) || die '无法创建日志目录'
-trap 'rm -rf "${TEST_ROOT}" "${LOG_DIR}"' EXIT
-. /aria2/scripts/lib/event.sh
-. /aria2/scripts/lib/tracker.sh
-[ ! -f /etc/services.d/aria2b/run ] || . /etc/services.d/aria2b/run
-DOWNLOAD_PATH=/downloads
-CF_LOG="${LOG_DIR}/filter.log"
-MOVE_LOG="${LOG_DIR}/move.log"
-DELETE_LOG="${LOG_DIR}/delete.log"
-RECYCLE_LOG="${LOG_DIR}/recycle.log"
-BAK_TORRENT_DIR="${TEST_ROOT}/backup-torrent"
-assert '创建种子备份目录' mkdir -p "${BAK_TORRENT_DIR}"
-# 已有规则组内部仍可汇总差异；唯一 PASS 由宿主在整个进程成功后打印。
+LOG_DIR=$(mktemp -d)
+trap 'rm -rf "$LOG_DIR"' EXIT
+hdr() { printf '%s\n' "$*"; }
 ok() { :; }
 ng() { die "$*"; }
-hdr() { printf '%s\n' "$*"; }
-. "${TESTS}/cases/library.sh"
-. "${TESTS}/cases/boundaries.sh"
-case "${CASE}" in
-    logs) t_event_logs ;;
-    parts) t_bt_parts ;;
-    filter-rules) t_filter_rules ;;
-    filter-guard) t_filter_eligibility_and_guard ;;
-    filter-failure) t_filter_failure ;;
-    paths) t_path_contracts; path_aliases ;;
-    move-fallback) move_target_unavailable ;;
-    torrent) t_torrent_modes ;;
-    tracker) t_tracker_contracts ;;
+t_startup_banner_contract() {
+    hdr "6. 启动信息的数据来源与脱敏"
+    local fail="" conf setting missing out secret
+    conf="${LOG_DIR}/startup-aria2.conf"
+    setting="${LOG_DIR}/startup-setting.conf"
+    missing="${LOG_DIR}/missing-setting.conf"
+    secret='startup-secret-must-not-leak'
+
+    printf 'rpc-secure=true\nbt-tracker-proxy=socks5://private.example:1234\nbt-tracker-proxy-passwd=hidden-test\n' > "${conf}"
+    printf '%s\n' \
+        'remove-task=recycle' \
+        'move-task=dmof' \
+        'content-filter=false' \
+        'delete-empty-dir=true' \
+        'handle-torrent=backup-rename' \
+        'remove-repeat-task=false' \
+        'move-paused-task=true' \
+        > "${setting}"
+
+    out=$(SECRET="${secret}" PORT=16800 BTPORT=32517 \
+        WEBUI=false WEBUI_PORT=18080 CACHE=512M QUIET=false \
+        UT=false RUT=true CTU=https://tracker.example/list \
+        SMD=false FA=trunc A2B=true CRA2B=false A2B_DISABLE_LOG=true \
+        aria2-helper banner "${conf}" "${setting}" 2>&1)
+
+    [[ $out == *"Tracker SOCKS5: [启用]"* && $out == *"BT 取消选择即时清理: [禁用]"* ]] || fail+=" proxy"
+    [[ $out != *private.example* && $out != *hidden-test* ]] || fail+=" proxy-secret"
+    [[ $out == *"SuperNG6 核心: v"* ]] || fail+=" core"
+    [[ "${out}" == *"RPC协议: HTTPS"* ]] || fail+=" rpc"
+    [[ "${out}" == *"WebUI端口: 18080 [禁用]"* ]] || fail+=" webui"
+    [[ "${out}" == *"完成任务自动移动: [按规则启用：根目录单文件不移动]"* ]] \
+        || fail+=" setting"
+    [[ "${out}" == *"磁力种子处理: 重命名并备份 [不生效：磁力元数据保存未启用]"* ]] \
+        || fail+=" dependency"
+    [[ "${out}" != *"(Aria2)"* ]] || fail+=" aria2-version"
+    [[ "${out}" != *"${secret}"* ]] || fail+=" secret"
+
+    # 与核心的配置解析一致：去除键值两端空白，同名键取最后一条。
+    printf 'bt-remove-unselected-file-immediately=false\n  bt-remove-unselected-file-immediately = true  \r\n\tbt-tracker-proxy = socks5://private.example:1234 \r\n#bt-tracker-proxy=\n' > "$conf"
+    out=$(aria2-helper banner "$conf" "$setting" 2>&1)
+    [[ $out == *"BT 取消选择即时清理: [启用]"* && $out == *"Tracker SOCKS5: [启用]"* && $out != *private.example* ]] || fail+=" whitespace"
+    out=$(BT_TRACKER_PROXY='' aria2-helper banner "$conf" "$setting" 2>&1)
+    [[ $out == *"Tracker SOCKS5: [禁用]"* ]] || fail+=" proxy-override"
+    printf 'bt-remove-unselected-file-immediately\nbt-tracker-proxy =  \r\nbt-tracker-proxy-user=test\n' > "$conf"
+    out=$(aria2-helper banner "$conf" "$setting" 2>&1)
+    [[ $out == *"BT 取消选择即时清理: [启用]"* && $out == *"Tracker SOCKS5: [禁用]"* ]] || fail+=" implicit-boolean"
+
+    rm -f "${missing}"
+    out=$(SECRET=randomXYZ123 aria2-helper banner \
+        "${LOG_DIR}/missing-aria2.conf" "${missing}" 2>&1)
+    [[ $out == *"BT 取消选择即时清理: [启用]"* ]] || fail+=" immediate"
+    [[ "${out}" == *"首次配置: 检测到配置文件缺失"* ]] \
+        && [[ "${out}" == *"附加下载处理: 本次使用项目默认配置"* ]] \
+        && [[ "${out}" != *"完成任务自动移动:"* ]] \
+        || fail+=" first-start"
+
+    if [ -z "${fail}" ]; then
+        ok "已有/首次配置展示正确，自定义 SECRET 未泄露"
+    else
+        ng "启动信息契约组异常:${fail}"
+    fi
+}
+
+tracker() {
+    local conf="$LOG_DIR/conf" one="$LOG_DIR/one" two="$LOG_DIR/two"
+    printf 'listen-port=6881' > "$conf"
+    printf 'udp://a.test:1,udp://b.test:2\n' > "$one"
+    printf 'udp://b.test:2\r\nudp://c.test:3?key=a&b=c\r\n' > "$two"
+    CTU="file://$one, file://$two" aria2-helper tracker file "$conf"
+    grep -Fxq 'listen-port=6881' "$conf"
+    grep -Fxq 'bt-tracker=udp://a.test:1,udp://b.test:2,udp://c.test:3?key=a&b=c' "$conf"
+    cp "$conf" "$LOG_DIR/saved"
+    if CTU="file://$LOG_DIR/missing" aria2-helper tracker file "$conf"; then die '无效源返回成功'; fi
+    same_file "$conf" "$LOG_DIR/saved"
+    # 子进程桩验证 curl 部分输出、镜像回退和 JSON-RPC 错误。
+    cat > "$LOG_DIR/curl" <<'MOCK'
+#!/usr/bin/env bash
+case "${*: -1}" in
+    *jsonrpc) cat >/dev/null; if [ "$BAD_RPC" = true ]; then echo '{"error":{"message":"Token NOT OK"}}'; else echo '{"result":"OK"}'; fi ;;
+    https://partial.test/list) echo 'udp://partial.test:1'; exit 18 ;;
+    https://cdn.jsdelivr.net/*) if [ "$PRIMARY_OK" = true ]; then echo 'udp://primary.test:1'; else echo '<html>error</html>'; fi ;;
+    https://cf.trackerslist.com/*|https://valid.test/list) printf 'udp://valid.test:1\r\n\r\nudp://other.test:2\r\n' ;;
+    *) exit 1 ;;
+esac
+MOCK
+    chmod +x "$LOG_DIR/curl"
+    export PATH="$LOG_DIR:$PATH"
+    if CTU=https://partial.test/list aria2-helper tracker file "$conf"; then die '接受了截断响应'; fi
+    same_file "$conf" "$LOG_DIR/saved"
+    CTU='https://partial.test/list, https://valid.test/list' aria2-helper tracker file "$conf"
+    grep -Fxq 'bt-tracker=udp://other.test:2,udp://valid.test:1' "$conf"
+    CTU='' aria2-helper tracker file "$conf"
+    grep -Fxq 'bt-tracker=udp://valid.test:1,udp://other.test:2' "$conf"
+    CTU='' PRIMARY_OK=true aria2-helper tracker file "$conf"
+    grep -Fxq 'bt-tracker=udp://primary.test:1' "$conf"
+    aria2-helper tracker rpc
+    if BAD_RPC=true aria2-helper tracker rpc; then die 'RPC 错误被当作成功'; fi
+}
+
+case "$CASE" in
     banner) t_startup_banner_contract ;;
-    a2b-scheme) t_aria2b_rpc_scheme ;;
-    config-failure) config_copy_failure ;;
-    config-crlf) crlf_settings ;;
-    *) die "未知库测试组: ${CASE}" ;;
+    tracker) tracker ;;
+    *)
+        ARIA2_ISOLATED_TEST=yes "$TESTS/contracts" --ignored --exact "contracts::${CASE//-/_}" --nocapture 2>&1 | tee "$LOG_DIR/result"
+        grep -Fq '1 passed' "$LOG_DIR/result" || die '未运行指定契约测试'
+        if [ "$CASE" = logs ]; then grep -Fq '[日志写入]' "$LOG_DIR/result" || die '未告警'; fi ;;
 esac

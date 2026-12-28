@@ -150,7 +150,7 @@ pause_task() {
     rpc aria2.pause "[\"${gid}\"]" >/dev/null
     wait_status "${gid}" paused
     # 等待正式 pause hook 已进入睡眠，确保后续操作真的发生在等待窗口中。
-    eventually 10 '暂停 hook 已启动' pgrep -f '^bash /aria2/scripts/pause\.sh( |$)'
+    eventually 10 '暂停 hook 已启动' pgrep -f '^/usr/local/bin/aria2-helper worker pause( |$)'
     cp /downloads/fixture-task/keep.mp4 /tmp/paused-keep
     cp /downloads/fixture-task/remove.txt /tmp/paused-remove
     case "${mode}" in

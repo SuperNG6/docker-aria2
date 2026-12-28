@@ -1,84 +1,63 @@
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
+#[macro_use]
+mod log;
+mod banner;
+mod bt;
 mod config;
+#[cfg(test)]
+mod contracts;
+mod events;
+mod filter;
+mod init;
+mod rpc;
 mod storage;
 mod task;
+mod tracker;
+mod unix;
 
-use std::env;
-use std::ffi::OsStr;
-use std::io::{self, Write};
-use std::os::unix::ffi::OsStrExt;
-use std::path::Path;
-use std::process::ExitCode;
+use std::{env, io, path::Path, process::ExitCode};
 
-fn output<const N: usize>(fields: [impl AsRef<OsStr>; N]) -> io::Result<()> {
-    let mut out = io::stdout().lock();
-    for field in fields {
-        out.write_all(field.as_ref().as_bytes())?;
-        out.write_all(&[0])?;
-    }
-    out.flush()
+fn var(key: &str, default: &str) -> String {
+    env::var(key).unwrap_or_else(|_| default.into())
 }
 
-fn run() -> io::Result<ExitCode> {
-    let args: Vec<_> = env::args_os().skip(1).collect();
-    match args.as_slice() {
-        [cmd, path] if cmd == "settings" => {
-            output(config::Settings::load(path.as_ref())?.fields())?
-        }
-        [cmd] if cmd == "upgrade" => config::Settings::upgrade(Path::new("/config/setting.conf"))?,
-        [cmd, path] if cmd == "move-completed" => {
-            use storage::Placement;
-            let Some(result) = task::TaskPath::new(path.as_ref())
-                .as_ref()
-                .and_then(storage::complete)
-            else {
-                return Ok(ExitCode::FAILURE);
-            };
-            match result {
-                Placement::Moved {
-                    path,
-                    fallback_reason,
-                } => output([
-                    path.as_os_str(),
-                    OsStr::new(fallback_reason.as_deref().unwrap_or_default()),
-                    OsStr::new(""),
-                ])?,
-                Placement::Failed(first, second) => output(["", &first, &second])?,
-            }
-        }
-        [cmd, path] if cmd == "check-source" => {
-            if task::TaskPath::new(path.as_ref()).is_none() {
-                return Ok(ExitCode::FAILURE);
-            }
-        }
-        [cmd, dir, first, count, hash, target] if cmd == "resolve" => {
-            let Some(count) = count.to_str().and_then(|s| s.parse().ok()) else {
-                return Ok(ExitCode::FAILURE);
-            };
-            let Some(task) = task::Task::resolve(
-                dir.as_ref(),
-                first.as_ref(),
-                count,
-                hash != "null",
-                target.as_ref(),
-            ) else {
-                return Ok(ExitCode::FAILURE);
-            };
-            output(task.fields())?;
-        }
-        _ => {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "无效的子命令或参数",
-            ));
-        }
+fn run() -> io::Result<()> {
+    unix::reset_children()?;
+    let mut argv = env::args_os();
+    let exe = argv.next().unwrap_or_default();
+    let args: Vec<_> = argv.collect();
+    if let Some(kind @ ("start" | "stop" | "pause" | "completed")) =
+        Path::new(&exe).file_stem().and_then(|s| s.to_str())
+    {
+        return events::run(kind, &args, false);
     }
-    Ok(ExitCode::SUCCESS)
+    let command = args.first().and_then(|v| v.to_str()).unwrap_or_default();
+    let arg = args.get(1).and_then(|v| v.to_str()).unwrap_or_default();
+    match command {
+        "worker" if args.len() == 5 => events::run(arg, &args[2..], true),
+        "banner" => banner::print(
+            Path::new(if arg.is_empty() { init::CONF } else { arg }),
+            args.get(2).map_or(Path::new(init::SETTINGS), Path::new),
+        ),
+        "prepare" => init::prepare(),
+        "configure" => init::configure(),
+        "permissions" => init::permissions(),
+        "service" => init::service(arg),
+        "tracker" if arg == "rpc" => tracker::update_rpc(),
+        "tracker" if arg == "file" => init::write_conf(
+            args.get(2).map_or(Path::new(init::CONF), Path::new),
+            &[("bt-tracker", tracker::fetch()?)],
+        ),
+        "upgrade" => config::Settings::upgrade(Path::new(init::SETTINGS)),
+        _ => Err(io::Error::other("未知命令或参数错误")),
+    }
 }
-
 fn main() -> ExitCode {
-    run().unwrap_or_else(|err| {
-        eprintln!("aria2-helper: {err}");
-        ExitCode::FAILURE
-    })
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            log!(ERROR, "aria2-helper", "{e}");
+            ExitCode::FAILURE
+        }
+    }
 }

@@ -9,3 +9,7 @@ strip = true
 opt-level = "s"
 lto = true
 panic = "abort"
+
+[dependencies]
+libc = "0.2"
+serde_json = "1"

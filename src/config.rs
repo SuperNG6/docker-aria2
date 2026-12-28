@@ -4,7 +4,7 @@ use std::io::{self, ErrorKind, Write};
 use std::path::Path;
 
 const TEMPLATE: &str = include_str!("../root/aria2/conf/setting.conf");
-// 顺序与 Bash 过渡层的 RMTASK、MOVE、CF、DET、TOR、RRT、MPT 一致。
+// 模板负责默认值，键的顺序只在本模块内使用。
 const KEYS: [&str; 7] = [
     "remove-task",
     "move-task",
@@ -58,6 +58,33 @@ impl Settings {
         }
     }
 
+    pub fn remove(&self) -> &str {
+        &self.0[0]
+    }
+    pub fn movement(&self) -> &str {
+        &self.0[1]
+    }
+    pub fn filter(&self) -> bool {
+        self.0[2] == "true"
+    }
+    pub fn empty_dirs(&self) -> bool {
+        self.0[3] == "true"
+    }
+    pub fn torrent(&self) -> &str {
+        &self.0[4]
+    }
+    pub fn dedup(&self) -> bool {
+        self.0[5] == "true"
+    }
+    pub fn pause(&self) -> bool {
+        self.0[6] == "true"
+    }
+    pub fn snapshot(&self) -> String {
+        self.render()
+    }
+    pub fn from_snapshot(text: &str) -> io::Result<Self> {
+        Self::parse(text)
+    }
     pub fn fields(self) -> [String; 7] {
         self.0
     }
@@ -82,17 +109,25 @@ impl Settings {
     /// 在同一目录独占创建临时文件，写入和同步都成功后才替换持久化配置。
     pub fn upgrade(path: &Path) -> io::Result<()> {
         let content = Self::load(path)?.render();
-        let tmp = path.with_extension(format!("conf.{}.new", std::process::id()));
-        let mut file = File::create_new(&tmp)?;
-        let result = file
-            .write_all(content.as_bytes())
-            .and_then(|_| file.sync_all())
-            .and_then(|_| fs::rename(&tmp, path));
-        if result.is_err() {
-            let _ = fs::remove_file(tmp);
-        }
-        result
+        replace(path, &content)
     }
+}
+
+pub fn replace(path: &Path, content: &str) -> io::Result<()> {
+    let tmp = path.with_extension(format!("conf.{}.new", std::process::id()));
+    let mut file = File::create_new(&tmp)?;
+    let result = match fs::metadata(path) {
+        Ok(m) => file.set_permissions(m.permissions()),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
+    .and_then(|_| file.write_all(content.as_bytes()))
+    .and_then(|_| file.sync_all())
+    .and_then(|_| fs::rename(&tmp, path));
+    if result.is_err() {
+        let _ = fs::remove_file(tmp);
+    }
+    result
 }
 
 #[cfg(test)]

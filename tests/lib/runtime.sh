@@ -124,6 +124,6 @@ owner_is_abc() {
     equal "$(id -u):$(id -g)" "$(stat -c '%u:%g' "$1")" "文件所有者 $1"
 }
 hook_idle() {
-    # 已知 hook 的子进程也保留脚本命令行；等待整条执行链退出再断言静态结果。
-    ! pgrep -f '^bash /aria2/scripts/(start|stop|pause|completed)\.sh( |$)' >/dev/null
+    # 等待真实入口与后台进程都退出。
+    ! pgrep -f '^(/aria2/scripts/(start|stop|pause|completed)\.sh|/usr/local/bin/aria2-helper worker (pause|completed))( |$)' >/dev/null
 }

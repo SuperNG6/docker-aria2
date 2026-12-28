@@ -1,13 +1,13 @@
 # 仓库贡献指南
-Rust 迁移请先阅读 [开发规范](docs/RUST_DEVELOPMENT.md) 和 [模块设计](docs/RUST_DESIGN.md)。
+Rust 开发请先阅读 [开发规范](docs/RUST_DEVELOPMENT.md) 和 [模块设计](docs/RUST_DESIGN.md)。
 
 ## 项目定位
 
-这是给普通用户在 NAS 或家庭服务器上使用的 Docker 镜像。用户通常用 Compose 启动容器，在 AriaNg 里添加和管理任务。下载协议和传输由 aria2c 负责，仓库里的 Shell 脚本负责配置、启动服务和按用户设置整理文件。
+这是给普通用户在 NAS 或家庭服务器上使用的 Docker 镜像。用户通常用 Compose 启动容器，在 AriaNg 里添加和管理任务。下载协议和传输由 aria2c 负责，Rust 程序 aria2-helper 负责配置、启动服务和按用户设置整理文件。
 
 先从一次日常操作考虑改动。用户能否按说明启动并下载？暂停、完成或删除任务后，哪些文件还在、在哪里？换镜像后原来的配置和下载进度能否继续用？出错时，用户能否从日志看懂原因并知道下一步怎么做？
 
-优先让默认设置好用、操作结果可预期。能在现有脚本里直接解决的，就不要引入框架或新服务，也不要让用户多配一个开关、学一个内部概念或手动维护容器。
+优先让默认设置好用、操作结果可预期。能在现有模块里直接解决的，就不要引入框架或新服务，也不要让用户多配一个开关、学一个内部概念或手动维护容器。
 
 ## 从哪里开始
 
@@ -15,13 +15,16 @@ Rust 迁移请先阅读 [开发规范](docs/RUST_DEVELOPMENT.md) 和 [模块设�
 
 ## 目录与实现边界
 
-`Dockerfile` 和 `build.sh` 构建 `standard`、`a2b` 两种镜像。`root/` 是容器 overlay：`root/etc/cont-init.d/` 依序初始化，`root/etc/services.d/` 定义 s6 服务，`root/aria2/conf/` 存模板，`root/aria2/scripts/` 存事件入口与 `lib/`。`tests/cases/`、`tests/lib/`、`tests/fixtures/` 分别放场景、辅助函数和本地夹具。
+`Dockerfile` 和 `build.sh` 构建 `standard`、`a2b` 两种镜像。`root/` 是容器 overlay：`root/etc/cont-init.d/` 依序初始化，`root/etc/services.d/` 定义 s6 服务，`root/aria2/conf/` 存模板，`src/` 存业务代码，镜像构建时创建四个指向 aria2-helper 的事件链接。`tests/cases/`、`tests/lib/`、`tests/fixtures/` 分别放场景、辅助函数和本地夹具。
 
 项目支持 s6-overlay v2 和 v3（使用旧式服务兼容层）；保持初始化数字顺序和 `services.d` 布局。文件处理开关以 `/config/setting.conf` 为准，后续 hook 重新读取；`aria2.conf` 的部分 key 会在启动时被环境变量覆盖。事件路径先确定 completed/recycle 目标，再查询 RPC 和计算任务源路径。保留 `/downloads` 根目录及 `completed`、`recycle`、`move-failed` 共享目录保护。
 
 ## 开发与验证
 
 ```bash
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
 bash tests/lint.sh
 ./build.sh standard
 bash tests/run.sh superng6/aria2:latest standard
@@ -37,9 +40,9 @@ bash tests/run.sh superng6/aria2:a2b-latest-s6v3 a2b
 
 ## 代码与测试约定
 
-沿用周围 Bash 代码的缩进和命名；变量展开加引号，公共函数及跨库变量使用大写名称，局部变量使用小写。被 `source` 的库用 `${BASH_SOURCE[0]}` 定位自身。错误处理：库函数失败时打印原因并返回非零，不调用 `exit`；只有事件入口脚本及 `INIT_EVENT`、`GUARD_EVENT` 可以结束进程。终端输出中 ERROR、WARNING 写 stderr，INFO 写 stdout；需要留档的结果另用 `log_line` 写入 `/config/logs`。编写或修改代码时，注释统一使用中文；为函数、复杂分支和易误解的边界说明目的与原因，命令、配置键及专有名词保留原文。避免逐行复述显而易见的操作，也不要顺手格式化或重构无关文件。
+业务代码使用 Rust，遵循 [开发规范](docs/RUST_DEVELOPMENT.md)。保留 s6 的编号入口与用户扩展点。Shell 用于构建、测试和 exec 服务入口。代码注释使用中文，保留命令和专有名词。避免顺手格式化无关文件。
 
-确定性规则放 `tests/cases/library.sh` 或 `boundaries.sh`；下载、暂停、删除、配置升级等用户流程放 `lifecycle.sh` 或 `configuration.sh`。aria2c 是上游，只用来产生真实事件；真实场景通过 aria2 RPC、正式 hook 或容器重启触发，以 `abc` 身份运行（观察 s6 服务的放 `tests/root.sh`），使用本地夹具和有上限的条件轮询；不要直接 source 生产库或手写生产全局变量来代替用户流程。
+确定性规则放在相关 Rust 模块。依赖卷、权限或安装路径的契约测试放在 `src/contracts.rs`，仅由隔离容器运行。下载、暂停、删除、升级等场景放在 `tests/cases/`，经 RPC、真实 hook 和容器重启触发，异步结果用有上限的轮询。
 
 ## 实现与审查原则
 
@@ -62,7 +65,7 @@ bash tests/run.sh superng6/aria2:a2b-latest-s6v3 a2b
 
 - 修复前先复现，修复后用同一操作核对最终结果和应保持不变的内容。比如过滤预检失败时，核对文件与空目录是否保留、任务是否按配置移动、失败原因能否查到。不得为通过测试弱化断言或改变正确的业务逻辑。
 - 活动任务用带 peer 的夹具验证（`peer.torrent`，见 [tests/README.md](tests/README.md)）。其余小夹具没有 peer，无法验证有下载进度时的控制文件回写。
-- 排查时可用 `TEST_ROOTFS="$PWD/root" bash tests/run.sh <镜像> <变体> <场景>` 注入工作区代码。正式验证仍按上文先构建镜像。交付前检查差异，移除重复校验、无依据的兜底和超出任务范围的改动。
+- 排查时可用 `TEST_ROOTFS=<包含 usr/local/bin/aria2-helper 的目录> bash tests/run.sh <镜像> <变体> <场景>` 注入测试二进制。正式验证仍按上文先构建镜像。交付前检查差异，移除重复校验、无依据的兜底和超出任务范围的改动。
 
 ## 提交与安全
 

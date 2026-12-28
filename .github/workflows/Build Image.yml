@@ -294,7 +294,7 @@ jobs:
           # 不再固定观察 30 秒日志：直接轮询，服务就绪即开始检查；总上限仍为 90 秒，
           # 照顾 QEMU 仿真下较慢的 ARM 启动。失败时下方会输出容器日志。
           # aria2c 连通判定：jq -e '.result.version' 解析 JSON，不用 grep '"version"'——
-          # 错误响应体里也可能含 "version" 字样（与 lib/tracker.sh 的 JSON 契约一致）
+          # 错误响应体里也可能含 "version" 字样（与 src/tracker.rs 的 JSON 契约一致）
           #
           # a2b 连通判定分平台：
           #   amd64：断言 aria2b 就绪日志。旧版输出 "aria2b 已启动"，v2.2.0 输出
@@ -366,7 +366,7 @@ jobs:
         run: |
           docker exec "${SMOKE_NAME}" test -s /aria2/core.version
           docker exec "${SMOKE_NAME}" test -s /etc/ssl/certs/ca-certificates.crt
-          docker exec "${SMOKE_NAME}" jq -er '.aria2c_sha256 + "  /usr/local/bin/aria2c"' /aria2/build-info.json \
+          docker exec "${SMOKE_NAME}" cat /aria2/build-info.json | jq -er '.aria2c_sha256 + "  /usr/local/bin/aria2c"' \
             | docker exec -i "${SMOKE_NAME}" sha256sum -c -
 
       - name: 核对 s6-overlay 版本

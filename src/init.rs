@@ -1,0 +1,263 @@
+use crate::{config::Settings, rpc, tracker, var};
+use std::{
+    env, fs, io,
+    os::unix::process::CommandExt,
+    path::Path,
+    process::{Command, Stdio},
+    thread::sleep,
+    time::Duration,
+};
+
+pub const CONF: &str = "/config/aria2.conf";
+pub const SETTINGS: &str = "/config/setting.conf";
+pub fn prepare() -> io::Result<()> {
+    for dir in [
+        "/config/ssl",
+        "/config/logs",
+        "/config/backup-torrent",
+        "/downloads/completed",
+        "/downloads/recycle",
+    ] {
+        fs::create_dir_all(dir)?;
+    }
+    for (src, dst) in [
+        ("aria2.conf.default", CONF),
+        ("文件过滤.conf", "/config/文件过滤.conf"),
+    ] {
+        if !Path::new(dst).try_exists()? {
+            fs::copy(Path::new("/aria2/conf").join(src), dst)?;
+        }
+    }
+    Settings::upgrade(Path::new(SETTINGS))
+        .inspect_err(|_| log!(ERROR, "配置", "无法更新配置，保留原配置"))?;
+    for name in [
+        "aria2.session",
+        "dht.dat",
+        "logs/move.log",
+        "logs/delete.log",
+        "logs/recycle.log",
+        "logs/文件过滤日志.log",
+    ] {
+        let path = Path::new("/config").join(name);
+        if !path.try_exists()? {
+            fs::File::create_new(path)?;
+        }
+    }
+    Ok(())
+}
+pub fn allocation() -> String {
+    match var("FA", "").as_str() {
+        v @ ("falloc" | "trunc" | "prealloc" | "none") => v.to_owned(),
+        _ => "falloc".into(),
+    }
+}
+pub fn option<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    text.lines().rev().find_map(|line| {
+        let (k, v) = line.split_once('=').unwrap_or((line, ""));
+        (k.trim() == key).then(|| v.trim())
+    })
+}
+pub fn secure(text: &str) -> bool {
+    option(text, "rpc-secure")
+        .is_some_and(|s| s.split('#').next().is_some_and(|v| v.trim() == "true"))
+}
+fn managed() -> Vec<(&'static str, String)> {
+    vec![
+        ("on-download-start", "/aria2/scripts/start.sh".into()),
+        ("on-download-stop", "/aria2/scripts/stop.sh".into()),
+        ("on-download-complete", "/aria2/scripts/completed.sh".into()),
+        ("on-download-pause", "/aria2/scripts/pause.sh".into()),
+        ("rpc-listen-port", var("PORT", "6800")),
+        ("dht-listen-port", var("BTPORT", "32516")),
+        ("listen-port", var("BTPORT", "32516")),
+        (
+            "bt-save-metadata",
+            (var("SMD", "true") == "true").to_string(),
+        ),
+        ("file-allocation", allocation()),
+    ]
+}
+/// 仅替换受管键，保留用户的其他选项、注释和行尾。
+fn patch(text: &str, options: &[(&str, String)]) -> io::Result<String> {
+    let mut out = String::new();
+    let mut written = vec![false; options.len()];
+    for line in text.split_inclusive('\n') {
+        let key = line.split_once('=').map_or(line, |(k, _)| k).trim();
+        if let Some((idx, (name, value))) = options
+            .iter()
+            .enumerate()
+            .find(|(_, (k, v))| *k == key && !v.is_empty())
+        {
+            if !written[idx] {
+                out.push_str(&format!("{name}={value}\n"));
+                written[idx] = true;
+            }
+        } else {
+            out.push_str(line);
+        }
+    }
+    for (idx, (name, value)) in options.iter().enumerate() {
+        if value.contains(['\n', '\r']) {
+            return Err(io::Error::other("选项含换行符"));
+        }
+        if !written[idx] && !value.is_empty() {
+            if !out.is_empty() && !out.ends_with('\n') {
+                out.push('\n');
+            }
+            out.push_str(&format!("{name}={value}\n"));
+        }
+    }
+    Ok(out)
+}
+pub fn write_conf(path: &Path, options: &[(&str, String)]) -> io::Result<()> {
+    let text = fs::read_to_string(path)?;
+    let result = patch(&text, options)?;
+    if result != text {
+        crate::config::replace(path, &result)?;
+    }
+    Ok(())
+}
+
+pub fn restart_hours(raw: &str) -> Option<u8> {
+    if raw == "false" {
+        return None;
+    }
+    let digits = raw.chars().filter(char::is_ascii_digit).collect::<String>();
+    Some(if digits.starts_with('0') {
+        2
+    } else {
+        digits
+            .parse()
+            .ok()
+            .filter(|h| (1..=24).contains(h))
+            .unwrap_or(2)
+    })
+}
+pub fn has_a2b() -> bool {
+    Path::new("/usr/local/bin/aria2b").is_file()
+}
+fn checked(cmd: &mut Command) -> io::Result<()> {
+    if cmd.status()?.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!(
+            "{:?} 执行失败",
+            cmd.get_program()
+        )))
+    }
+}
+pub fn configure() -> io::Result<()> {
+    let mut options = managed();
+    if var("UT", "true") == "true" {
+        match tracker::fetch() {
+            Ok(list) => options.push(("bt-tracker", list)),
+            Err(e) => log!(ERROR, "Tracker", "{e}"),
+        }
+    }
+    write_conf(Path::new(CONF), &options)?;
+    let mut cron = fs::read_to_string("/aria2/conf/rpc-tracker0")?;
+    if !cron.ends_with('\n') {
+        cron.push('\n');
+    }
+    if var("RUT", "true") == "true" {
+        cron.push_str("0 5 * * * /usr/local/bin/aria2-helper tracker rpc\n");
+    }
+    if has_a2b()
+        && var("A2B", "false") == "true"
+        && let Some(hours) = restart_hours(&var("CRA2B", "2h"))
+    {
+        cron.push_str(&format!(
+            "0 */{hours} * * * s6-svc -r /var/run/s6/services/aria2b # restart-aria2b\n"
+        ));
+    }
+    fs::write("/etc/crontabs/root", cron)?;
+    checked(&mut Command::new("/usr/sbin/crond"))
+}
+pub fn permissions() -> io::Result<()> {
+    checked(Command::new("chown").args(["-R", "abc:abc", "/config", "/www", "/downloads"]))
+}
+
+/// exec 保留 s6 直接监管的服务 PID，关闭可选服务时让 s6 保持 down。
+pub fn service(name: &str) -> io::Result<()> {
+    let secret = var("SECRET", "");
+    let mut cmd = match name {
+        "aria2" => {
+            let mut cmd = Command::new("s6-setuidgid");
+            cmd.args(["abc", "aria2c", "--conf-path=/config/aria2.conf"])
+                .arg(format!("--disk-cache={}", var("CACHE", "128M")))
+                .arg(format!("--quiet={}", var("QUIET", "true")));
+            if !secret.is_empty() {
+                cmd.arg(format!("--rpc-secret={secret}"));
+            }
+            for (k, flag) in [
+                ("BT_TRACKER_PROXY", "bt-tracker-proxy"),
+                ("BT_TRACKER_PROXY_REMOTE_DNS", "bt-tracker-proxy-remote-dns"),
+                ("BT_TRACKER_PROXY_UDP", "bt-tracker-proxy-udp"),
+            ] {
+                if let Ok(v) = env::var(k)
+                    && (k == "BT_TRACKER_PROXY" || !v.is_empty())
+                {
+                    cmd.arg(format!("--{flag}={v}"));
+                }
+            }
+            cmd
+        }
+        "webui" if var("WEBUI", "true") == "true" => {
+            let mut cmd = Command::new("darkhttpd");
+            cmd.args([
+                "/www",
+                "--index",
+                "index.html",
+                "--log",
+                "/dev/null",
+                "--port",
+                &var("WEBUI_PORT", "8080"),
+            ]);
+            cmd
+        }
+        "aria2b" if var("A2B", "false") == "true" => {
+            let url = rpc::address(secure(&fs::read_to_string(CONF)?));
+            for _ in 0..30 {
+                if rpc::ready(&url) {
+                    break;
+                }
+                sleep(Duration::from_secs(1));
+            }
+            let mut cmd = Command::new("aria2b");
+            cmd.args(["-c", CONF, "-u", &url, "-s", &secret]);
+            if var("A2B_DISABLE_LOG", "false") == "true" {
+                cmd.stdout(Stdio::null()).stderr(Stdio::null());
+            }
+            cmd
+        }
+        "webui" | "aria2b" => {
+            let mut cmd = Command::new("s6-svc");
+            cmd.args(["-d", "."]);
+            cmd
+        }
+        _ => return Err(io::Error::other("未知服务")),
+    };
+    Err(cmd.exec())
+}
+
+#[test]
+fn options() {
+    assert!(!secure("#rpc-secure=true\nrpc-secure=false"));
+    assert!(secure(" rpc-secure = true # local"));
+    assert_eq!(option("x=false\n x = true\r\n", "x"), Some("true"));
+    let input = "# old\r\nother=yes\nx=2\nx=1\n#x=1";
+    let out = patch(
+        input,
+        &[
+            ("x", "3".into()),
+            ("bt-tracker", "udp://test?a=b&c=d".into()),
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        out,
+        "# old\r\nother=yes\nx=3\n#x=1\nbt-tracker=udp://test?a=b&c=d\n"
+    );
+    assert_eq!(restart_hours("false"), None);
+    assert_eq!(restart_hours("33h"), Some(2));
+}

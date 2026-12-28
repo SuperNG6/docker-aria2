@@ -6,7 +6,9 @@ aria2c 是上游组件，不是被测对象：场景只用它产生真实的事�
 
 ## Rust 与容器的测试范围
 
-在仓库根运行 `cargo test --locked` 验证路径和配置规则。容器测试从镜像调用 Rust 程序，覆盖 Bash 交接、热加载、权限和升级。运行 `bash tests/mutate.sh <镜像> <变体>` 时，路径变异只构建修改后的 helper 并注入隔离容器。需要 Python 3 和支持 BuildKit 的 Docker。检出目录需要允许容器内 abc 读取 root 与 tests 的内容，推荐在 umask 022 下检出。
+在仓库根运行 `cargo test --locked`。宿主单元测试包含与 GNU find 的只读差分。标记为 ignored 的 `contracts::*` 测试需要独立的 /config 和 /downloads，不能在宿主手工运行。tests/run.sh 从 Docker 的 contracts 阶段导出同版本 Rust 测试程序，以 abc 身份在匿名卷中逐项执行。可用 TEST_CONTRACTS 指向当前源码和目标架构构建的测试二进制。
+
+驱动脚本自动下载并校验对应架构的 jq 1.8.1，只放进测试容器的 /tmp/tests。也可通过 TEST_JQ 指定相同的静态文件。正式 hook 不使用此目录。检出时请让 abc 能读取 root 和 tests，例如使用 umask 022。
 
 ## 运行
 
@@ -30,7 +32,7 @@ bash tests/run.sh superng6/aria2:latest-s6v3 standard
 bash tests/run.sh superng6/aria2:a2b-latest-s6v3 a2b
 ```
 
-宿主需要 Bash、Docker 和 openssl（`rpc-tls` 临时生成自签证书，私钥不进仓库）；静态检查还需要 ShellCheck。
+宿主需要 Bash、支持 BuildKit 的 Docker、curl、sha256sum 和 openssl（`rpc-tls` 临时生成自签证书，私钥不进仓库）；静态检查还需要 ShellCheck。
 测试使用镜像里的 GNU 工具、aria2 和真实 `/init`。
 不挂载用户的下载目录、不使用现有容器、不发布宿主端口。每个场景新建一个容器与匿名卷，退出时删除。
 场景之间互不共享状态，默认 4 个并行（`TEST_JOBS` 调整）；含 30 秒暂停等待的慢场景最先启动。
@@ -48,7 +50,7 @@ bash tests/run.sh superng6/aria2:a2b-latest-s6v3 a2b
 | `core-proxy` | 用环境变量指定本地 SOCKS5 地址并关闭远端 DNS、UDP 中继 | RPC 返回覆盖值，地址不写回配置。此场景不连接外部代理 |
 | `core-selection` | 从限速的本地 Peer 获取进度，RPC 取消勾选一个未完成文件后重新勾选 | 文件即时清理，任务自动恢复，最终四个文件与做种端一致 |
 | `lib:logs` | 只读控制文件目录、异常文件名、日志不可写 | 结果真实，单行纯文本，写入失败不改变删除结果 |
-| `lib:parts` | 以核心 v1 文件头构造共享分片、同名冲突和软链接 | 单独移动主目录不处理分片，回收、删除只处理有效分片，冲突时保留两份 |
+| `lib:parts` | 以核心 v1 文件头构造共享分片、同名冲突和软链接 | 回收、删除只处理有效分片，冲突时保留两份 |
 | `lib:banner` | 首次模板、带空白及 CRLF 的配置、重复键、省略布尔值、环境变量清空代理和凭据脱敏 | 核心标签、即时清理和代理状态正确，日志无地址和密码 |
 | `http` | 本地 HTTP 完成、热修改配置、再次下载 | 先留后移，内容完整，分类目录兄弟文件不变 |
 | `filter-partial` | 真实多文件 BT 完成 | 检查过滤成功、只读目录内删除失败和空目录清理的日志类型及实际落盘结果 |
@@ -84,8 +86,8 @@ bash tests/run.sh superng6/aria2:a2b-latest-s6v3 a2b
 | `lib:config-crlf` | CRLF 行尾的 setting.conf | 开关与横幅识别用户值，升级合并后不残留 CR |
 
 所有生命周期文件场景额外检查两个无关哨兵文件，防止“目标正确、旁边全删了”。
-库层允许构造生产全局变量、替换外部故障边界；生命周期层只使用 RPC、配置编辑和容器重启。
-每个规则组单独启动 Bash，避免跨组全局变量污染。汇总数字是独立场景/规则组，不是断言数量。
+库层直接调用 Rust 模块并隔离外部故障边界；生命周期层只使用 RPC、配置编辑和容器重启。
+每个规则组使用独立容器。汇总数字是独立场景/规则组，不是断言数量。
 
 ## 验证测试确实有用
 
@@ -93,7 +95,7 @@ bash tests/run.sh superng6/aria2:a2b-latest-s6v3 a2b
 bash tests/mutate.sh superng6/aria2:latest standard
 ```
 
-宿主额外需要 Python 3。待测镜像必须由当前工作区构建。
+宿主额外需要 Python 3、Cargo 和镜像对应的 musl target，例如 `rustup target add x86_64-unknown-linux-musl`。待测镜像必须由当前工作区构建。
 脚本依次取消共享路径保护、将升级改为默认覆盖、取消全文件过滤保护、忽略暂停开关、
 把 HTTP 文件移动改成移动父目录、不追加缺失的 hook 行、不清理空父目录、种子备份不按任务名重命名。每项先验证正常镜像通过，再向专用容器复制有错误的文件。
 对应场景必须输出明确失败断言；Docker 启动失败或脚本语法错误不算捕获成功。

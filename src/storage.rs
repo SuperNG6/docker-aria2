@@ -98,6 +98,157 @@ pub fn complete(source: &TaskPath) -> Option<Placement> {
     ))
 }
 
+use crate::{bt, task::Task, unix::timestamp};
+
+/// 追加后缀时保留非 UTF-8 文件名。
+pub fn suffix(path: &Path, ext: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(ext);
+    name.into()
+}
+
+/// -T 固定最终文件名。回收时禁止覆盖，GNU mv -n 遇到冲突也可能返回零。
+pub fn move_exact(src: &Path, dst: &Path, overwrite: bool) -> io::Result<()> {
+    let out = Command::new("mv")
+        .args([if overwrite { "-fT" } else { "-nT" }, "--"])
+        .arg(src)
+        .arg(dst)
+        .output()?;
+    if !overwrite && fs::symlink_metadata(dst).is_ok() && fs::symlink_metadata(src).is_ok() {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    if !out.status.success() {
+        return Err(io::Error::other(
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        ));
+    }
+    Ok(())
+}
+
+pub fn control(src: &TaskPath) {
+    let path = suffix(src.as_path(), ".aria2");
+    match fs::remove_file(&path) {
+        Ok(()) => log!(INFO, "控制文件清理", "已删除控制文件: {}", path.display()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => log!(
+            ERROR,
+            "控制文件清理",
+            "删除控制文件失败: {}（{e}）",
+            path.display()
+        ),
+    }
+}
+
+pub fn prune(task: &Task) {
+    for parent in task.source.as_path().ancestors().skip(1) {
+        if parent == task.dir || !parent.starts_with(&task.dir) || TaskPath::new(parent).is_none() {
+            break;
+        }
+        if fs::remove_dir(parent).is_err() {
+            break;
+        }
+        log!(INFO, "父目录清理", "已删除空文件夹: {}", parent.display());
+    }
+}
+
+pub fn remove(task: &Task, hash: Option<&str>) -> io::Result<()> {
+    let src = task.source.as_path();
+    match fs::symlink_metadata(src) {
+        Ok(m) if m.is_dir() => fs::remove_dir_all(src)?,
+        Ok(_) => fs::remove_file(src)?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    control(&task.source);
+    bt::parts(task, hash, None);
+    prune(task);
+    Ok(())
+}
+
+fn recycle_path(task: &Task) -> io::Result<(PathBuf, bool)> {
+    let src = task.source.as_path();
+    let name = src
+        .file_name()
+        .ok_or_else(|| io::Error::other("缺少文件名"))?;
+    fs::create_dir_all(&task.target)?;
+    let base = task.target.join(name);
+    let stamp = timestamp(true);
+    for n in 0u64.. {
+        let dest = match n {
+            0 => base.clone(),
+            1 => suffix(&base, &format!(".{stamp}")),
+            _ => suffix(&base, &format!(".{stamp}-{}", n - 1)),
+        };
+        if fs::symlink_metadata(&dest).is_ok() {
+            continue;
+        }
+        match move_exact(src, &dest, false) {
+            Ok(()) => return Ok((dest, n != 0)),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::Error::other("无法分配回收文件名"))
+}
+
+pub fn recycle(task: &Task, hash: Option<&str>) -> io::Result<()> {
+    let src = task.source.as_path();
+    if src.starts_with("/downloads/recycle") {
+        control(&task.source);
+        log!(
+            INFO,
+            "回收检查",
+            "任务已位于回收站内，不再移动: {}",
+            src.display()
+        );
+        return Ok(());
+    }
+    match recycle_path(task) {
+        Ok((dest, renamed)) => {
+            control(&task.source);
+            bt::parts(task, hash, Some(&dest));
+            prune(task);
+            log!(
+                INFO,
+                if renamed {
+                    "重名回收"
+                } else {
+                    "文件回收"
+                },
+                "成功移动文件到回收站: {} -> {}",
+                src.display(),
+                dest.display()
+            );
+            Ok(())
+        }
+        Err(e) => {
+            // 已确认的产品策略仅适用于主文件回收失败，不包括分片或日志失败。
+            log!(
+                ERROR,
+                "文件回收",
+                "移动文件到回收站失败: {}（{e}）",
+                src.display()
+            );
+            remove(task, hash)
+                .inspect(|_| {
+                    log!(
+                        WARNING,
+                        "回收失败转删除",
+                        "移动文件到回收站失败，已删除文件: {}",
+                        src.display()
+                    )
+                })
+                .inspect_err(|e| {
+                    log!(
+                        ERROR,
+                        "回收失败转删除",
+                        "移动到回收站和删除文件都失败: {}（{e}）",
+                        src.display()
+                    )
+                })
+        }
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

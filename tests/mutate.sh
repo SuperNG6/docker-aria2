@@ -9,48 +9,45 @@ ARTIFACTS=${TEST_ARTIFACTS:-"${TMPDIR:-/tmp}/aria2-mutations-$(date +%s)-$$"}
 mkdir -p "${ARTIFACTS}"
 printf '变异验证日志: %s\n' "${ARTIFACTS}"
 trap 'rm -rf "${TEMP}"' EXIT
+case "$(docker image inspect "$IMAGE" --format '{{.Architecture}}')" in
+    amd64) target=x86_64-unknown-linux-musl ;;
+    arm64) target=aarch64-unknown-linux-musl ;;
+    arm) target=armv7-unknown-linux-musleabihf ;;
+    *) echo '未支持的架构' >&2; exit 2 ;;
+esac
+# 每个变异复制原始源码，依赖和编译缓存仅在本轮临时目录共享。
+mkdir -p "$TEMP/build/root/aria2/conf"
+cp "$TESTS/../Cargo.toml" "$TESTS/../Cargo.lock" "$TEMP/build/"
+cp "$TESTS/../root/aria2/conf/setting.conf" "$TEMP/build/root/aria2/conf/"
 for mutation in reserved config-upgrade filter-all pause-disable http hook-registration http-nested magnet; do
     printf '\n验证原始镜像: %s\n' "${mutation}"
     TEST_ROOTFS="" TEST_ARTIFACTS="${ARTIFACTS}/baseline-${mutation}" bash "${TESTS}/run.sh" "${IMAGE}" "${VARIANT}" "${mutation}"
     overlay="${TEMP}/overlay-${mutation}"
-    python3 - "${TESTS}/.." "${overlay}" "${mutation}" <<'PY'
+    cp -R "$TESTS/../src" "$TEMP/build/"
+    python3 - "$TEMP/build/src" "$mutation" <<'PY'
 from pathlib import Path
 import sys
-repo, overlay, mutation = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
 changes = {
-    'reserved': ('src/task.rs', 'b"completed" | ', ''),
-    'config-upgrade': ('etc/cont-init.d/20-config', 'aria2-helper upgrade', 'cp /aria2/conf/setting.conf /config/setting.conf'),
-    'filter-all': ('aria2/scripts/lib/filter.sh', 'if [ "${candidate_num}" -ge "${REAL_FILE_NUM}" ]; then', 'if false; then'),
-    'pause-disable': ('aria2/scripts/pause.sh', '    # 等待期间关闭功能时，取消本次尚未执行的移动。\n    [ "${MPT}" = "true" ] || return 0', '    # mutation: 忽略等待期间关闭的开关'),
-    'http': ('src/task.rs', 'else { first.clone() }', 'else { first.parent()?.to_owned() }'),
-    'hook-registration': ('etc/cont-init.d/30-config', 'printf \'%s=%s\\n\' "${key}" "${value}" >> "${ARIA2_CONF}"', ':'),
-    'http-nested': ('aria2/scripts/lib/files.sh', 'rmdir -- "${dir}" 2>/dev/null || break', 'break'),
-    'magnet': ('aria2/scripts/lib/torrent.sh', 'backup-rename) target="${BAK_TORRENT_DIR}/${TASK_NAME}.torrent";', 'backup-rename) target="${BAK_TORRENT_DIR}/";'),
+    'reserved': ('task.rs', 'b"completed" | ', ''),
+    'config-upgrade': ('config.rs', 'Self::load(path)?.render()', 'TEMPLATE.to_string()'),
+    'filter-all': ('filter.rs', 'if files.len() == total {', 'if false {'),
+    'pause-disable': ('events.rs', 'if !self.settings.pause() {', 'if false {'),
+    'http': ('task.rs', 'else { first.clone() }', 'else { first.parent()?.to_owned() }'),
+    'hook-registration': ('init.rs', 'if !written[idx] && !value.is_empty() {', 'if false {'),
+    'http-nested': ('storage.rs', 'if fs::remove_dir(parent).is_err() {', 'if true {'),
+    'magnet': ('bt.rs', 'backup.join(named)', 'backup.join(format!("{hash}.torrent"))'),
 }
-relative, before, after = changes[mutation]
-if relative.startswith('src/'):
-    import shutil
-    context = overlay.parent / ('build-' + mutation)
-    for item in ['Cargo.toml', 'Cargo.lock', 'root/aria2/conf/setting.conf']:
-        (context / item).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy(repo / item, context / item)
-    shutil.copytree(repo / 'src', context / 'src')
-    target = context / relative
-    source = target.read_text()
-else:
-    source = (repo / 'root' / relative).read_text()
-    target = overlay / relative
+name, before, after = changes[sys.argv[2]]
+target = Path(sys.argv[1]) / name
+source = target.read_text()
 if source.count(before) != 1:
-    raise SystemExit(f'变异位置已改变，需人工更新: {mutation}')
-target.parent.mkdir(parents=True, exist_ok=True)
+    raise SystemExit(f'变异位置已改变，需人工更新: {name}')
 target.write_text(source.replace(before, after, 1))
-target.chmod(0o755)
 PY
-    if [ -d "${TEMP}/build-${mutation}" ]; then
-        # 仅导出修改后的 Rust 程序，不重新下载核心和 WebUI。
-        (cat "${TESTS}/../Dockerfile"; printf '\nFROM scratch AS mutant\nCOPY --from=helper /aria2-helper /usr/local/bin/aria2-helper\n') |
-            docker build --target mutant --output "type=local,dest=${overlay}" -f - "${TEMP}/build-${mutation}"
-    fi
+    RUSTFLAGS="-C linker=rust-lld" cargo build --manifest-path "$TEMP/build/Cargo.toml" --locked --target "$target"
+    mkdir -p "$overlay/usr/local/bin"
+    cp "$TEMP/build/target/$target/debug/aria2-helper" "$overlay/usr/local/bin/"
+    chmod 755 "$overlay/usr/local/bin/aria2-helper"
     printf '注入错误: %s\n' "${mutation}"
     rc=0
     TEST_ROOTFS="${overlay}" TEST_ARTIFACTS="${ARTIFACTS}/mutant-${mutation}" \
