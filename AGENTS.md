@@ -1,4 +1,5 @@
 # 仓库贡献指南
+Rust 迁移请先阅读 [开发规范](docs/RUST_DEVELOPMENT.md) 和 [模块设计](docs/RUST_DESIGN.md)。
 
 ## 项目定位
 
