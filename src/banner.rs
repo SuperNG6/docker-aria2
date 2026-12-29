@@ -1,6 +1,6 @@
 use crate::{
     config::Settings,
-    init::{allocation, has_a2b, option, restart_hours, secure},
+    init::{allocation, has_a2b, option, restart_hours, rpc_secret, secure},
     var,
 };
 use serde_json::Value;
@@ -89,7 +89,8 @@ pub fn print(conf: &Path, settings: &Path) -> io::Result<()> {
     };
     let meta: Value = serde_json::from_str(&read("/aria2/build-info.json")).unwrap_or_default();
     let core = capture("aria2c", &["--version"]);
-    let token = var("SECRET", "");
+    let secret = var("SECRET", "");
+    let token = rpc_secret(&secret, &text);
     let proxy = env::var("BT_TRACKER_PROXY").unwrap_or_else(|_| {
         option(&text, "bt-tracker-proxy")
             .unwrap_or_default()
@@ -149,8 +150,12 @@ pub fn print(conf: &Path, settings: &Path) -> io::Result<()> {
     row("RPC端口 (PORT)", var("PORT", "6800"));
     row("RPC协议", if secure(&text) { "HTTPS" } else { "HTTP" });
     state(
-        "RPC鉴权 (SECRET)",
-        match token.as_str() {
+        if secret.is_empty() && !token.is_empty() {
+            "RPC鉴权 (rpc-secret)"
+        } else {
+            "RPC鉴权 (SECRET)"
+        },
+        match token {
             "" => "[未启用，警告]",
             "yourtoken" => "[默认令牌，危险]",
             _ => "[已配置]",
@@ -219,7 +224,18 @@ pub fn print(conf: &Path, settings: &Path) -> io::Result<()> {
     if settings.exists() {
         let options = Settings::load(settings)?;
         let save = var("SMD", "true") == "true";
-        for (key, value) in options.entries() {
+        for (key, value, original) in options.entries() {
+            if let Some(raw) = original {
+                invalid = true;
+                // 只展示简单拼写错误，不回显地址、控制符和 RPC 密钥。
+                let visible = raw.len() <= 32
+                    && raw
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b"-_".contains(&c))
+                    && (token.is_empty() || !raw.contains(token));
+                let shown = if visible { raw } else { "已隐藏" };
+                println!("  \x1b[1;33m⚠ {key}={shown}  [配置异常，按 {key}={value} 处理]\x1b[0m");
+            }
             let note = match (key, value) {
                 ("remove-task", "rmaria") => "仅清理 .aria2",
                 ("remove-task", "recycle") => "移至 /downloads/recycle",
@@ -243,31 +259,17 @@ pub fn print(conf: &Path, settings: &Path) -> io::Result<()> {
                 ("handle-torrent", "rename") => "重命名 .torrent",
                 ("handle-torrent", "backup") => "备份至 /config/backup-torrent",
                 ("handle-torrent", "backup-rename") => "重命名并备份至 /config/backup-torrent",
-                _ => {
-                    invalid = true;
-                    // 仅回显简单拼写错误，避免打印地址、控制字符或 RPC 令牌。
-                    let visible = value.len() <= 32
-                        && value
-                            .bytes()
-                            .all(|c| c.is_ascii_alphanumeric() || b"-_".contains(&c))
-                        && (token.is_empty() || !value.contains(&token));
-                    let shown = if visible { value } else { "已隐藏" };
-                    println!("  \x1b[1;33m⚠ {key}={shown}  [配置异常]\x1b[0m");
-                    continue;
-                }
+                _ => return Err(io::Error::other(format!("缺少 {key} 的配置说明"))),
             };
-            let inactive = key == "handle-torrent" && !save;
-            let mark = if inactive
-                || (key == "delete-empty-dir" && value == "true" && !options.filter())
-            {
+            let mark = if key == "delete-empty-dir" && value == "true" && !options.filter() {
                 "\x1b[90m─"
             } else if value == "false" {
                 "\x1b[90m○"
             } else {
                 "\x1b[1;32m●"
             };
-            let suffix = if inactive {
-                " [不生效：SMD 未启用]"
+            let suffix = if key == "handle-torrent" && !save {
+                " [SMD=false，仍处理已有的元数据种子]"
             } else {
                 ""
             };
@@ -323,7 +325,7 @@ pub fn print(conf: &Path, settings: &Path) -> io::Result<()> {
     } else {
         println!("\n{RULE}\n     \x1b[1;32m✓ 启动配置检查完成\x1b[0m\n{RULE}\n");
     }
-    let warning = match token.as_str() {
+    let warning = match token {
         "yourtoken" => "正在使用公开的默认 RPC 令牌",
         "" => "RPC 身份验证未启用",
         _ => return Ok(()),

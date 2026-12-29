@@ -113,6 +113,7 @@ wait_ready() {
 scenario_args() {
     local name=$1
     case "${name}" in
+        lib:torrent) printf '%s\n' -e SMD=false ;;
         core-proxy) printf '%s\n' -e BT_TRACKER_PROXY=socks5://127.0.0.1:17890 -e BT_TRACKER_PROXY_REMOTE_DNS=false -e BT_TRACKER_PROXY_UDP=false ;;
         cross-device) printf '%s\n' --tmpfs '/downloads/completed:rw,size=32m' ;;
         ownership-root) printf '%s\n' -e PUID=0 -e PGID=0 ;;
@@ -156,14 +157,16 @@ start_container() {
 }
 # 在后台子 shell 中运行一个场景；结果写入 result 文件，由主进程汇总。
 run_scenario() {
-    local name=$1 label=${1//:/-} container destination
+    local name=$1 label=${1//:/-} container destination secret=test-token
     local -a args extra
     container="${RUN_ID}-${label}"
     destination="${ARTIFACTS}/${label}"
     mkdir -p "${destination}"
     rm -f "${destination}/result"
+    # 配置升级场景重启后由旧卷提供 rpc-secret，测试客户端仍使用固定令牌。
+    if [ "$name" = config-upgrade ]; then secret=""; fi
     args=(--name "${container}" --label "${LABEL}"
-        -e SECRET=test-token -e UT=false -e RUT=false -e WEBUI=true -e QUIET=false)
+        -e "SECRET=$secret" -e UT=false -e RUT=false -e WEBUI=true -e QUIET=false)
     mapfile -t extra < <(scenario_args "${name}")
     args+=("${extra[@]}")
     [ -z "${TEST_PLATFORM:-}" ] || args+=(--platform "${TEST_PLATFORM}")

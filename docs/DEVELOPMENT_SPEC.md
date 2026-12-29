@@ -13,17 +13,17 @@
 | [`root/etc/services.d/`](../root/etc/services.d) | s6 监管 aria2c、WebUI 和可选 aria2b |
 | [`root/aria2/conf/`](../root/aria2/conf) | 首次启动的 aria2、行为、过滤及 cron 模板 |
 | [`src/`](../src) | Rust 入口、初始化、配置、RPC、事件、存储、分片、过滤、日志与 Tracker，见 [开发规范](RUST_DEVELOPMENT.md) 和 [设计](RUST_DESIGN.md) |
-| [`tests/`](../tests) | Bash 静态检查、库测试、真实容器场景及变异验证 |
+| [`tests/`](../tests) | Rust 入口测试、Shell 静态检查、真实容器场景及变异验证 |
 
 ## 2. 构建产物与依赖
 
-Dockerfile 的全局构建参数 `S6_VERSION` 同时选择 builder 和最终镜像的基础镜像。两版共用 `ALPINE_VERSION`（默认 `3.25.1`），`s6v2` 使用 `superng6/alpine:${ALPINE_VERSION}`，`s6v3` 使用 `superng6/alpine:${ALPINE_VERSION}-s6v3`。v3 通过兼容层复用 `cont-init.d` 和 `services.d`。`./build.sh all all` 在本机构建两种版本的全部变体，`all` 仅供脚本展开。仓库没有固定基础镜像 digest，也未在 Dockerfile 中安装 `bash`、`curl`、`wget` 或 s6：构建与启动依赖基础镜像提供这些命令、`/init`、`with-contenv`、`s6-setuidgid`、`s6-svc` 和 `abc` 用户。Rust 通过系统调用读取设备号，跨盘移动使用 `du -sb`、`df --output=avail -B1` 和 GNU mv。另用系统的 `curl`、`chown` 和 `crond`。Dockerfile 默认 `PUID=1026`、`PGID=100`；`40-config` 将 `/config`、`/www`、`/downloads` 递归授权给 `abc`。基础镜像的具体包版本和预设 UID/GID 不由本仓库锁定。
+Dockerfile 的全局构建参数 `S6_VERSION` 同时选择下载核心的 `builder` 阶段和最终运行阶段的基础镜像。两版共用 `ALPINE_VERSION`（默认 `3.25.1`），`s6v2` 使用 `superng6/alpine:${ALPINE_VERSION}`，`s6v3` 使用 `superng6/alpine:${ALPINE_VERSION}-s6v3`。v3 通过兼容层复用 `cont-init.d` 和 `services.d`。`./build.sh all all` 在本机构建两种版本的全部变体，`all` 仅供脚本展开。仓库没有固定基础镜像 digest，也未在 Dockerfile 中安装 `bash`、`curl`、`wget` 或 s6：构建与启动依赖基础镜像提供这些命令、`/init`、`with-contenv`、`s6-setuidgid`、`s6-svc` 和 `abc` 用户。Rust 通过系统调用读取设备号，跨盘移动使用 `du -sb`、`df --output=avail -B1` 和 GNU mv。另用系统的 `curl`、`chown` 和 `crond`。Dockerfile 默认 `PUID=1026`、`PGID=100`；`40-config` 将 `/config`、`/www`、`/downloads` 递归授权给 `abc`。基础镜像的具体包版本和预设 UID/GID 不由本仓库锁定。
 
-独立的 helper 阶段在构建机上用 Rust 1.90、rust-lld 和 musl 交叉编译，目标平台由 BuildKit 提供。只把静态程序复制到 `/usr/local/bin/aria2-helper`。
+独立的 helper 阶段使用 `rust:1.100.1-trixie`，在构建机上用 rust-lld 和 musl 交叉编译，目标平台由 BuildKit 提供。运行镜像只从这个阶段复制静态程序到 `/usr/local/bin/aria2-helper`。测试专用的 `contract-build` 编译测试程序，在目标的 `debug` 目录树中查找可执行文件，由 `contracts` 阶段导出为 `/contracts`。
 
 builder 从最新 release 下载 SuperNG6/aria2 静态 aria2c 和 AriaNg AllInOne，使用基础镜像自带的 BusyBox unzip 提取 `index.html`。核心从同一发布标签下载目标压缩包与 SHA256SUMS，校验通过后检查即时清理、Tracker 代理及增强重试选项。镜像保留 `/aria2/core.version` 和 `/aria2/build-info.json`，CI 核对可执行文件摘要及 CA 证书。最终镜像只额外安装通用依赖 `darkhttpd`。测试工具和 Rust 编译器不复制进运行镜像。`VARIANT=a2b` 再增加 `iptables`、`iptables-legacy`、`ipset`、`nodejs` 和 aria2b；`standard` 删除 aria2b 服务目录。`A2B_DEFAULT` 与变体配套，供运行时默认开关使用。仓库的 compose 示例和 CI 为 a2b 提供 `NET_ADMIN`，并在可用时只读挂载 `/lib/modules`；a2b 启动脚本将 `/config/aria2.conf` 路径传给 aria2b。
 
-builder 在目标架构环境运行，按 `uname -m` 选择资产：`x86_64 → amd64`、`aarch64 → arm64`、`armv7l → armv7`、`i386/i686 → i386`；未知架构构建失败。本地使用 `./build.sh [standard|a2b|all]` 同时设置 `VARIANT` 与 `A2B_DEFAULT`。默认 `--no-cache`，使最新上游 release 在重建时重新下载。
+builder 在目标架构环境运行，按 `uname -m` 选择资产：`x86_64 → amd64`、`aarch64 → arm64`、`armv7l → armv7`、`i386/i686 → i386`。仅前三种进入 CI 和发布矩阵。Dockerfile 另保留 i386 构建映射。未知架构构建失败。本地使用 `./build.sh [standard|a2b|all] [s6v2|s6v3|all]` 同时设置 `VARIANT` 与 `A2B_DEFAULT`。默认 `--no-cache`，使最新上游 release 在重建时重新下载。
 
 ## 3. 启动顺序与服务监管
 
@@ -38,20 +38,22 @@ builder 在目标架构环境运行，按 `uname -m` 选择资产：`x86_64 → 
 services.d  由 s6 监管 aria2c、webui、aria2b
 ```
 
-[`services.d/aria2/run`](../root/etc/services.d/aria2/run) 用 `s6-setuidgid abc` 启动 aria2c，传入配置文件、磁盘缓存、静默开关和非空 RPC secret。[`webui/run`](../root/etc/services.d/webui/run) 以前台 darkhttpd 服务 `/www`，访问日志写 `/dev/null`；[`aria2b/run`](../root/etc/services.d/aria2b/run) 从有效 `rpc-secure=true` 选择 HTTP/HTTPS，最多探测本地 RPC 30 次，然后传入配置路径、RPC URL 和 secret；探测超时也会尝试启动。可选服务关闭时执行 `s6-svc -d .`，避免退出后重启循环。这些入口只负责将环境交给 Rust 程序。Rust 用 exec 交接服务进程。四个事件入口由镜像构建时创建的符号链接提供，继承 aria2c 的运行身份和环境。
+[`services.d/aria2/run`](../root/etc/services.d/aria2/run) 用 `s6-setuidgid abc` 启动 aria2c，传入配置文件、磁盘缓存、静默开关和非空 RPC secret。[`webui/run`](../root/etc/services.d/webui/run) 以前台 darkhttpd 服务 `/www`，访问日志写 `/dev/null`；[`aria2b/run`](../root/etc/services.d/aria2b/run) 按最后一项 `rpc-secure` 选择 HTTP/HTTPS（`true`、省略值或空值均启用 HTTPS），最多探测本地 RPC 30 次，然后传入配置路径、RPC URL 和 secret；探测超时也会尝试启动。可选服务关闭时执行 `s6-svc -d .`，避免退出后重启循环。这些入口只负责将环境交给 Rust 程序。Rust 用 exec 交接服务进程。四个事件入口由镜像构建时创建的符号链接提供，继承 aria2c 的运行身份和环境。
 
 ## 4. 配置与数据契约
 
 | 路径 | 所有权与更新规则 |
 | --- | --- |
 | `/config/aria2.conf` | 首次复制模板。启动时 [init.rs](../src/init.rs) 修复事件入口、RPC 和 BT 端口、`bt-save-metadata`、`file-allocation`。只更新受管键，保留用户注释与其他设置。仅在 UT 启用且成功取得列表时更新 bt-tracker。 |
-| `/config/setting.conf` | [config.rs](../src/config.rs) 在启动时升级并在每次事件重读。缺失和空值使用模板默认值。重复的已知键、内嵌 CR 或 NUL 会中止操作。升级按新版模板保留已知键，丢弃未知键和旧注释。两种配置的更新都使用同目录临时文件，写入并同步后原子替换。 |
+| `/config/setting.conf` | [config.rs](../src/config.rs) 在启动时升级并在每次事件重读。缺键、空值或无效值使用对应选项首值。重复的已知键、值中内嵌 CR 或 NUL 会中止操作。升级按新版模板保留已知键的非空原值，丢弃未知键和旧注释。两种配置的更新都使用同目录临时文件，写入并同步后原子替换。 |
 | `/config/文件过滤.conf` | [filter.rs](../src/filter.rs) 在需要移动且启用了过滤时读取。支持 CRLF。 |
-| `/config/aria2.session`、`dht.dat` | aria2 会话与 DHT 数据。 |
-| `/config/logs/`、`backup-torrent/` | 文件操作日志与磁力元数据种子备份。 |
+| `/config/aria2.session`、`/config/dht.dat` | aria2 会话与 DHT 数据。 |
+| `/config/logs/`、`/config/backup-torrent/` | 文件操作日志与磁力元数据种子备份。 |
 | `/downloads` | 原始任务；`completed`、`recycle` 为共享目录，`move-failed` 按需创建。 |
 
-`setting.conf` 的七个 key 为 `remove-task=rmaria`、`move-task=false`、`content-filter=false`、`delete-empty-dir=true`、`handle-torrent=backup-rename`、`remove-repeat-task=true`、`move-paused-task=false`。缺 key 使用默认值，这些选项不接受环境变量首次写入。`FA` 仅接受 `falloc`、`trunc`、`prealloc`、`none`，其他值回退 `falloc`。`SECRET`、`CACHE`、`QUIET` 由 aria2c 命令行传入。
+`setting.conf` 的七个 key 为 `remove-task=rmaria`、`move-task=false`、`content-filter=false`、`delete-empty-dir=true`、`handle-torrent=backup-rename`、`remove-repeat-task=true`、`move-paused-task=false`。`config.rs` 中的 `OPTIONS` 按可选值顺序定义默认值，宿主测试核对其与模板一致。无效值保留在配置文件里供修正，事件告警只说明键名和实际值。后台快照只包含七项生效值。环境变量不初始化或覆盖这些选项。
+
+`FA` 仅接受 `falloc`、`trunc`、`prealloc`、`none`，其他值回退 `falloc`。非空 `SECRET`、`CACHE`、`QUIET` 由 aria2c 命令行传入。`SECRET` 为空时，启动横幅、aria2b、事件 hook 和 Tracker RPC 均沿用 `aria2.conf` 的 `rpc-secret`，不改写旧密钥。
 
 `11-version` 从已有 aria2.conf 或首次安装模板读取即时清理和代理开关，代理地址仅显示启用状态。两个开关读取时忽略键值两端空白，重复项取最后一条，布尔键省略值视为启用。服务入口将 `BT_TRACKER_PROXY`、`BT_TRACKER_PROXY_REMOTE_DNS`、`BT_TRACKER_PROXY_UDP` 作为命令行覆盖传给 aria2c，不改配置文件。地址显式为空时停用专用代理，布尔值为空时继承配置。用户名与密码保留在配置文件内。默认值及升级方法见 [下载核心](configuration.md#下载核心)。
 
@@ -66,19 +68,19 @@ services.d  由 s6 监管 aria2c、webui、aria2b
 | 入口 | 执行顺序 |
 | --- | --- |
 | start.sh | 仅目录任务参与去重。启用去重且发现对应已完成目录时，处理种子、删除重复源，等待三秒后调用 remove。RPC 移除失败单独告警。 |
-| completed.sh | 做种结束后前台处理种子，独立 worker 执行整理。禁用移动、dmof 命中或已在目标内时就地清理控制文件和有效分片。 |
+| completed.sh | 做种结束后先派发独立 worker，再由前台处理种子。禁用移动、移动值拼错、dmof 命中或已在目标内时，跳过过滤与移动，就地清理控制文件和本任务有效分片。 |
 | pause.sh | 开关开启时启动 worker，等待 30 秒后重读配置，按 GID 互斥并确认源、下载目录、infoHash 和暂停状态。确认后强制启用同一整理流程，无论移动结果如何，均按设置处理种子。 |
-| stop.sh | error 状态不处理。源已消失时处理残留控制文件。源存在时 rmaria 只清理控制文件，recycle 回收，delete 永久删除。已知策略按配置处理种子，未知策略保留文件。 |
+| stop.sh | error 状态不处理。源已消失时处理残留控制文件。源存在时 rmaria 只清理控制文件，recycle 回收，delete 永久删除。拼错策略时按 rmaria 处理。源存在时三个策略都按 handle-torrent 处理种子。 |
 
 ### 5.1 过滤、移动与回收
 
 需要移动时，先在源目录按 POSIX ERE、关键词、扩展名、实际字节数过滤。预检只遍历一次，候选按路径计一次。少于两个真实文件、扫描或正则失败、全部命中时不删文件或空目录。单个 min-size 无效时只忽略该条规则。非空的已知规则键重复时跳过整次过滤和空目录清理。删除前复核设备和 inode，跳过软链接，目录只用非递归删除。单个文件删除失败不阻断移动。
 
-[storage.rs](../src/storage.rs) 对跨盘目标按过滤后的任务大小检查空间。主目标成功返回 Moved。失败时先记 ERROR 再尝试 move-failed，回退成功返回 Fallback 并记录实际落点。两次都失败返回 Failed，剩余内容留在原处，已执行的过滤不会撤销。
+[storage.rs](../src/storage.rs) 对跨盘目标按过滤后的任务大小检查空间。主目标成功返回 Moved。主目标失败先记 ERROR，再尝试 `/downloads/move-failed`。在创建目录或写入前校验实际目标，拒绝向软链接目录移动。回退成功返回 Fallback 并记录实际落点。两次都失败返回 Failed，剩余内容留在原处，已执行的过滤不会撤销。
 
-完成和确认暂停后的整理共用收尾逻辑，移动成功或失败均清理控制文件和匹配分片。只有移动成功后才逐级清理空父目录，止于任务下载目录。回收重名使用时间戳及序号，按最终名称搬运分片。仅主文件回收真正失败时沿用永久删除退路。
+完成和确认暂停后的整理共用收尾逻辑，移动成功或失败均清理控制文件和匹配分片。只有移动成功后才逐级清理空父目录，止于任务下载目录。回收重名使用时间戳及序号。目标文件系统判定名称过长时改用 GID，若仍重名依次尝试 `<GID>-1`、`<GID>-2`。名称过长不触发永久删除，分片按最终名称搬运。仅主文件回收真正失败时沿用永久删除退路。
 
-[bt.rs](../src/bt.rs) 处理磁力种子和本任务的有效分片。仅处理普通文件，校验 40 位小写十六进制 infoHash、正整数索引和匹配的 aria2-parts/1 头。忽略其他任务和未知格式。分片冲突或失败保留原件并告警，不能触发回收退路。
+[bt.rs](../src/bt.rs) 处理磁力种子和本任务的有效分片。`SMD` 仅控制核心是否保存新种子，已有的 `<infoHash>.torrent` 仍按 `handle-torrent` 处理。仅处理普通文件，校验 40 位小写十六进制 infoHash、正整数索引和匹配的 aria2-parts/1 头。忽略其他任务和未知格式。分片冲突或失败保留原件并告警，不能触发回收退路。
 
 ### 5.2 事件日志
 
@@ -88,25 +90,19 @@ services.d  由 s6 监管 aria2c、webui、aria2b
 
 [tracker.rs](../src/tracker.rs) 优先尝试 jsDelivr，再尝试 cf.trackerslist.com。自定义 CTU 支持多个来源，合并成功结果并去重。失败的来源按非空地址的顺序从 1 开始编号告警，不打印 URL。每个源最多尝试两次，每次限时三秒。拒绝空列表、无效内容及截断传输。全部失败保留旧值。启动时直接更新受管配置，定时调用 `aria2-helper tracker rpc`，只有 changeGlobalOption 的结果为 OK 才算成功。
 
-30-config 以 [基础周期任务](../root/aria2/conf/rpc-tracker0) 为底稿生成 root crontab。RUT 启用时每天 05:00 更新 Tracker。仅安装且启用 aria2b 时注册服务重启，CRA2B=false 关闭，非法间隔回退两小时。写完后启动 crond。
+30-config 以 [基础周期任务](../root/aria2/conf/rpc-tracker0) 为底稿生成 root crontab。RUT 启用时每天 05:00 更新 Tracker。仅安装且启用 aria2b 时注册服务重启。`CRA2B=false` 关闭重启，其他值提取数字部分，须为不带前导零的 1 至 24，否则回退到 2 小时。写完后启动 crond。
 
 ## 7. 验证与发布
 
-[`tests/lint.sh`](../tests/lint.sh) 运行 `bash -n`、ShellCheck、测试工具自检和 `git diff --check`。[`tests/run.sh`](../tests/run.sh) 为每个场景建独立容器与匿名卷并行执行，以 `abc` 运行库或生命周期测试；需要重启的场景复用同一卷。真实生命周期测试通过 aria2 RPC、正式 hook 和本地固定夹具验证结果，不直接 source 生产库或手写其全局变量；异步结果使用有上限的条件轮询。[`tests/mutate.sh`](../tests/mutate.sh) 在专用容器注入故障以验证关键断言。场景清单见 [测试说明](../tests/README.md)。
+本地检查见 [Rust 开发规范](RUST_DEVELOPMENT.md#按改动选择验证)，容器操作范围见 [AGENTS.md](../AGENTS.md#开发与验证)。[测试指南](../tests/README.md)列出本地场景、夹具和诊断方式。
 
-[构建工作流](../.github/workflows/Build%20Image.yml) 仅允许从 `dev` 手动发布开发版，同一时间只执行一轮发布。两种 s6 版本 × `standard`、`a2b` 两种变体 × `linux/amd64`、`linux/arm/v7`、`linux/arm64` 三种平台，共 12 种组合。单架构镜像先按 digest 推送，按版本、变体和平台隔离 artifact，再做服务连通和版本检查；amd64 额外运行完整行为测试，a2b 完整就绪也只在 amd64 验证。全部通过后，按版本和变体分别合并三个架构的 manifest，向 Docker Hub 和 GHCR 发布[四组开发版标签](configuration.md#镜像与升级)。[Shell Lint 工作流](../.github/workflows/Shell%20Lint.yml) 对相关 PR/push 运行 ShellCheck 与 actionlint。
+| 工作流 | 触发与覆盖 |
+| --- | --- |
+| [Rust](../.github/workflows/Rust.yml) | PR 及指定分支的推送运行格式、Clippy、宿主测试和三平台 `helper` 构建。仅推送到 `rust` 时运行 12 组容器验证。amd64 跑完整场景，ARM64、ARMv7 各跑 `http`，验证下载和移动。此流程不发布镜像。 |
+| [Shell Lint](../.github/workflows/Shell%20Lint.yml) | 相关文件变更时运行 `tests/lint.sh` 和 actionlint。前者执行 Bash 语法检查、ShellCheck、测试工具自检和 `git diff --check`。 |
+| [Build Image](../.github/workflows/Build%20Image.yml) | 仅从 `dev` 手动发布开发版。先按 digest 推送到 Docker Hub 和 GHCR，再按 digest 拉取并检查版本、核心摘要、RPC 与 WebUI。amd64 另验 s6 监管、a2b 就绪及完整行为。全部通过后按 s6 版本与变体合并 manifest，发布[四组开发版标签](configuration.md#镜像与升级)。 |
 
-```bash
-bash tests/lint.sh
-./build.sh standard
-bash tests/run.sh superng6/aria2:latest standard
-./build.sh a2b
-bash tests/run.sh superng6/aria2:a2b-latest a2b
-
-./build.sh all s6v3
-bash tests/run.sh superng6/aria2:latest-s6v3 standard
-bash tests/run.sh superng6/aria2:a2b-latest-s6v3 a2b
-```
+12 组来自 `s6v2` / `s6v3`、`standard` / `a2b`、`linux/amd64` / `linux/arm64` / `linux/arm/v7` 的组合。ARM 作业通过 QEMU 执行。
 
 ## 8. 已评估的边界（审查时不要重复报告）
 
@@ -118,11 +114,14 @@ bash tests/run.sh superng6/aria2:a2b-latest-s6v3 a2b
 | --- | --- |
 | `40-config` 每次启动对 `/config`、`/www`、`/downloads` 执行 `chown -R` | 有意为之。 |
 | `move-task=dmof` 跳过下载目录为 `/downloads` 且文件数为 1 的任务，包括自带文件夹的单文件种子 | 既定语义。 |
+| `setting.conf` 每项的首个选项为默认值 | 缺失、留空或拼错时只回退该项。保持默认去重，`remove-repeat-task` 拼错仍按 `true` 执行。希望关闭时须显式填写 `false`。 |
+| 回收站重名导致文件名过长 | 改用任务 GID，已有同名 GID 时加序号，避免因重名丢失新文件。 |
+| `abc` 可遍历 `/downloads/completed` | 视为部署前提，不为缺少遍历权限单设回退分支。正常移动失败仍按 §5.1 处理。 |
 | `crond` 由 `30-config` 直接启动，不是 s6 服务 | 保持现状。 |
 | 显式传入空值 `-e PORT=` 会让 hook 的 RPC 地址失效 | 不处理；Dockerfile 已提供默认值。 |
 | 跨盘 `mv` 进行中容器停止，会留下半份拷贝且不重试 | 接受的 `mv` 局限。 |
 | 回收站移动因目标不可写等原因真正失败时转永久删除 | 接受的退路，由 `recycle-failure` 场景固定。重名不属于失败，见 §5。 |
-| 完成后移动用 `mv -f`，同名文件会被覆盖；过滤只在移动流程中执行；RRT 遇历史同名目录会误判；MPT 会破坏原路径续传 | 已在 PRD §4 和模块设计中说明，均可用开关规避。 |
+| 完成后移动用 `mv -f`，同名文件会被覆盖；过滤只在移动流程中执行；`remove-repeat-task=true` 遇历史同名目录可能误判；`move-paused-task=true` 可能破坏原路径续传 | 已在 PRD §4 和模块设计中说明，均可用开关规避。 |
 | 经 RPC 上传的种子以 `<sha1>.torrent` 留在下载目录，不被种子策略处理 | aria2 以整个种子文件的 SHA-1 命名，无法由 infoHash 推算；`setting.conf` 注释已说明。 |
 | 三者构建时取最新 release，aria2c 校验 SHA-256，AriaNg 和 aria2b 未校验；基础镜像不固定 digest | 有意跟随上游最新版，见 §2。 |
 
@@ -139,4 +138,4 @@ bash tests/run.sh superng6/aria2:a2b-latest-s6v3 a2b
 
 ### 8.3 曾被测试掩盖的真实缺陷
 
-RRT 去重删掉源目录后、RPC 移除任务前，aria2 仍在下载并回写 `.aria2`，导致控制文件残留。零进度的 `repeat` 场景长期通过，直到用带 peer 的夹具才复现（现由 `repeat-active` 固定）。结论：涉及活动任务的判断，以有真实下载进度的场景为准。
+开始事件去重删掉源目录后、RPC 移除任务前，aria2 仍在下载并回写 `.aria2`，导致控制文件残留。零进度的 `repeat` 场景长期通过，直到用带 peer 的夹具才复现（现由 `repeat-active` 固定）。结论：涉及活动任务的判断，以有真实下载进度的场景为准。

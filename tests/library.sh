@@ -44,9 +44,9 @@ t_startup_banner_contract() {
     [[ $out == *"SuperNG6 核心: v"* ]] || fail+=" core"
     [[ "${out}" == *"RPC协议: HTTPS"* ]] || fail+=" rpc"
     [[ "${out}" == *"WEBUI_PORT=18080 · WEBUI=false"* ]] || fail+=" webui"
-    [[ "${out}" == *"move-task=dmof"*"根目录单文件不移动"* ]] \
+    [[ "${out}" == *"move-task=dmof"*"移至 /downloads/completed，跳过根目录单文件"* ]] \
         || fail+=" setting"
-    [[ "${out}" == *"handle-torrent=backup-rename"*"重命名并备份至 /config/backup-torrent [不生效：SMD 未启用]"* ]] \
+    [[ "${out}" == *"handle-torrent=backup-rename"*"重命名并备份至 /config/backup-torrent [SMD=false，仍处理已有的元数据种子]"* ]] \
         || fail+=" dependency"
     [[ "${out}" != *"(Aria2)"* ]] || fail+=" aria2-version"
     [[ "${out}" != *"${secret}"* ]] || fail+=" secret"

@@ -76,7 +76,9 @@ fn move_reason(detail: &str) -> &str {
     {
         return sizes;
     }
-    if detail.contains("Permission denied") {
+    if detail.starts_with("目录为软链接: ") {
+        "目标目录为软链接"
+    } else if detail.contains("Permission denied") {
         "权限不足"
     } else if detail.contains("Read-only file system") {
         "文件系统只读"

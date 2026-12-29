@@ -1,5 +1,5 @@
 //! 完成和暂停整理共用一次移动决策。仅返回已确认的落点，交给调用方做后续清理。
-use crate::task::TaskPath;
+use crate::task::{TaskPath, validate_dir};
 use std::fs;
 use std::io;
 use std::os::unix::fs::MetadataExt;
@@ -70,6 +70,7 @@ fn check_space(source: &Path, dir: &Path) -> io::Result<()> {
 }
 
 fn move_into(source: &Path, dir: &Path) -> Result<(), String> {
+    validate_dir(dir).map_err(|e| e.to_string())?;
     fs::create_dir_all(dir).map_err(|e| format!("无法创建目标文件夹: {}（{e}）", dir.display()))?;
     check_space(source, dir).map_err(|e| format!("移动检查失败: {e}"))?;
     // -t 强制目标为目录，建目录失败时不能把任务改名为 move-failed。
@@ -201,33 +202,45 @@ pub fn remove(task: &Task, hash: Option<&str>) -> io::Result<()> {
     Ok(())
 }
 
-fn recycle_path(task: &Task) -> io::Result<(PathBuf, bool)> {
-    let src = task.source.as_path();
+fn recycle_path(src: &Path, target: &Path, gid: &str) -> io::Result<(PathBuf, bool)> {
     let name = src
         .file_name()
         .ok_or_else(|| io::Error::other("缺少文件名"))?;
-    fs::create_dir_all(&task.target)?;
-    let base = task.target.join(name);
+    fs::create_dir_all(target)?;
+    let base = target.join(name);
     let stamp = timestamp(true);
-    for n in 0u64.. {
-        let dest = match n {
-            0 => base.clone(),
-            1 => suffix(&base, &format!(".{stamp}")),
-            _ => suffix(&base, &format!(".{stamp}-{}", n - 1)),
-        };
-        if fs::symlink_metadata(&dest).is_ok() {
-            continue;
-        }
-        match move_exact(src, &dest, false) {
-            Ok(()) => return Ok((dest, n != 0)),
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+    let mut dest = base.clone();
+    let mut short = false;
+    let mut n = 0u64;
+    loop {
+        match fs::symlink_metadata(&dest) {
+            Ok(_) => {}
+            // 由目标文件系统判断长度，避免截断多字节文件名或因重名误删。
+            Err(e) if !short && e.raw_os_error() == Some(libc::ENAMETOOLONG) => {
+                short = true;
+                dest = target.join(gid);
+                n = 0;
+                continue;
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => match move_exact(src, &dest, false) {
+                Ok(()) => return Ok((dest, short || n != 0)),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e),
+            },
             Err(e) => return Err(e),
         }
+        n += 1;
+        dest = if short {
+            target.join(format!("{gid}-{n}"))
+        } else if n == 1 {
+            suffix(&base, &format!(".{stamp}"))
+        } else {
+            suffix(&base, &format!(".{stamp}-{}", n - 1))
+        };
     }
-    Err(io::Error::other("无法分配回收文件名"))
 }
 
-pub fn recycle(task: &Task, hash: Option<&str>) -> io::Result<()> {
+pub fn recycle(task: &Task, gid: &str, hash: Option<&str>) -> io::Result<()> {
     let src = task.source.as_path();
     if src.starts_with("/downloads/recycle") {
         control(&task.source);
@@ -239,7 +252,7 @@ pub fn recycle(task: &Task, hash: Option<&str>) -> io::Result<()> {
         );
         return Ok(());
     }
-    match recycle_path(task) {
+    match recycle_path(src, &task.target, gid) {
         Ok((dest, renamed)) => {
             control(&task.source);
             bt::parts(task, hash, Some(&dest));
@@ -258,13 +271,15 @@ pub fn recycle(task: &Task, hash: Option<&str>) -> io::Result<()> {
             Ok(())
         }
         Err(e) => {
-            // 已确认的产品策略仅适用于主文件回收失败，不包括分片或日志失败。
             log!(
                 ERROR,
                 "文件回收",
                 "移动至 /downloads/recycle 失败: {}（{e}）",
                 src.display()
             );
+            if e.raw_os_error() == Some(libc::ENAMETOOLONG) {
+                return Err(e);
+            }
             log!(
                 WARNING,
                 "回收失败转删除",
@@ -294,6 +309,67 @@ pub fn recycle(task: &Task, hash: Option<&str>) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fallback_link_keeps_source_and_existing_file() {
+        let root = std::env::temp_dir().join(format!("aria2-fallback-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let src = root.join("movie");
+        let primary = root.join("completed");
+        let fallback = root.join("move-failed");
+        let saved = root.join("saved");
+        fs::write(&src, "new").unwrap();
+        fs::write(&primary, "blocked").unwrap();
+        fs::create_dir(&saved).unwrap();
+        fs::write(saved.join("movie"), "old").unwrap();
+        std::os::unix::fs::symlink(&saved, &fallback).unwrap();
+        let result = place(&primary, &fallback, |dir| {
+            move_into(&src, dir).map(|()| dir.join("movie"))
+        });
+        assert!(matches!(result, Placement::Failed(reason) if reason.contains("软链接")));
+        assert_eq!(fs::read(src).unwrap(), b"new");
+        assert_eq!(fs::read(saved.join("movie")).unwrap(), b"old");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn recycle_long_names_without_overwriting() {
+        let root = std::env::temp_dir().join(format!("aria2-recycle-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let bin = root.join("recycle");
+        let gid = "0123456789abcdef";
+        let name = "剧".repeat(80);
+        let src = root.join(&name);
+        fs::write(&src, "old").unwrap();
+        assert_eq!(
+            recycle_path(&src, &bin, gid).unwrap(),
+            (bin.join(&name), false)
+        );
+        for (dest, data) in [(gid.to_owned(), "first"), (format!("{gid}-1"), "second")] {
+            fs::write(&src, data).unwrap();
+            assert_eq!(
+                recycle_path(&src, &bin, gid).unwrap(),
+                (bin.join(dest), true)
+            );
+            assert!(!src.exists());
+        }
+        assert_eq!(fs::read(bin.join(&name)).unwrap(), b"old");
+        assert_eq!(fs::read(bin.join(gid)).unwrap(), b"first");
+        assert_eq!(fs::read(bin.join(format!("{gid}-1"))).unwrap(), b"second");
+
+        // 239 字节仍能放下时间戳，不能提前改用 GID。
+        let name = "a".repeat(239);
+        let src = root.join(&name);
+        fs::write(bin.join(&name), "old").unwrap();
+        fs::write(&src, "new").unwrap();
+        let (dest, renamed) = recycle_path(&src, &bin, gid).unwrap();
+        let actual = dest.file_name().unwrap().as_encoded_bytes();
+        assert!(renamed && actual.len() == 255 && actual.starts_with(name.as_bytes()));
+        assert_eq!(fs::read(dest).unwrap(), b"new");
+        assert_eq!(fs::read(bin.join(name)).unwrap(), b"old");
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn display_sizes() {
         assert_eq!(human_size(512), "512 B");

@@ -300,10 +300,9 @@ jobs:
           #   amd64：断言 aria2b 就绪日志。旧版输出 "aria2b 已启动"，v2.2.0 输出
           #          "[aria2b] ... started!"；两者都只在 RPC 探测和 iptables/ipset
           #          初始化全部成功后才输出，比"进程存在"严格
-          #   arm64/arm-v7：GHA ubuntu runner 内核未加载 ip_set/xt_set 模块，QEMU 仿真
-          #          容器无法 modprobe，aria2b 的 ipset 初始化必失败（Cannot open session
-          #          to kernel）。这是平台固有限制而非镜像 bug，故 arm 上 a2b 只验 aria2c
-          #          RPC + WebUI；a2b 的完整连通由 amd64×a2b 兜底
+          #   arm64/arm-v7：即使宿主支持 ipset，用户态 QEMU 也可能不支持
+          #          NETLINK_NETFILTER。ARM 检查 RPC、WebUI 和重启计划，
+          #          aria2b 的防火墙初始化由原生 amd64 作业验证。
           REQUIRE_A2B_READY=0
           if [ "${A2B_ENABLED}" = "true" ] && [ "${PLATFORM}" = "linux/amd64" ]; then
             REQUIRE_A2B_READY=1

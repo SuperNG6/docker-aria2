@@ -130,7 +130,7 @@ impl Event<'_> {
                 if !src.starts_with(RECYCLE) {
                     self.card("♻ 任务停止 · 移至 /downloads/recycle", true);
                 }
-                storage::recycle(task, self.hash)
+                storage::recycle(task, self.gid, self.hash)
             }
             "delete" => {
                 self.card("🗑 任务停止 · 永久删除", false);
@@ -140,14 +140,7 @@ impl Event<'_> {
                         log!(ERROR, "永久删除", "文件删除失败: {}（{e}）", src.display())
                     })
             }
-            _ => {
-                log!(
-                    WARNING,
-                    "配置",
-                    "setting.conf 中 remove-task 无效，保留原文件和 .torrent"
-                );
-                return Ok(());
-            }
+            _ => return Err(io::Error::other("未知的 remove-task 策略")),
         };
         result.and(self.torrent())
     }
@@ -155,23 +148,13 @@ impl Event<'_> {
     fn finish(&self, paused: bool) -> io::Result<()> {
         let t = &self.task;
         let src = t.source.as_path();
-        let enabled = if paused {
-            true
-        } else {
-            match self.settings.movement() {
+        let enabled = paused
+            || match self.settings.movement() {
                 "true" => true,
                 "dmof" => !(t.dir == Path::new("/downloads") && self.count == 1),
                 "false" => false,
-                _ => {
-                    log!(
-                        WARNING,
-                        "配置",
-                        "setting.conf 中 move-task 无效，保留原文件"
-                    );
-                    return Ok(());
-                }
-            }
-        };
+                _ => return Err(io::Error::other("未知的 move-task 策略")),
+            };
         let moving = enabled && !src.starts_with(COMPLETE);
         let result = if moving {
             self.card(
@@ -241,7 +224,7 @@ impl Event<'_> {
     fn pause(mut self) -> io::Result<()> {
         log!(INFO, "暂停任务", "30 秒后确认暂停状态（GID={}）", self.gid);
         sleep(Duration::from_secs(30));
-        self.settings = Settings::load(Path::new(SETTINGS))?;
+        self.settings = Settings::load_for_event(Path::new(SETTINGS))?;
         if !self.settings.pause() {
             log!(
                 INFO,
@@ -354,7 +337,7 @@ pub fn run(kind: &str, args: &[OsString], worker: bool) -> io::Result<()> {
             _ => Err(io::Error::other("未知后台事件")),
         };
     }
-    let settings = Settings::load(Path::new(SETTINGS))?;
+    let settings = Settings::load_for_event(Path::new(SETTINGS))?;
     if kind == "pause" && !settings.pause() {
         return Ok(());
     }
@@ -382,7 +365,7 @@ pub fn test_finish(task: Task, hash: &str) -> io::Result<()> {
         count: 2,
         task,
         hash: Some(hash),
-        settings: Settings::from_snapshot("move-task=true")?,
+        settings: Settings::load_for_event(Path::new(SETTINGS))?,
     }
     .finish(false)
 }

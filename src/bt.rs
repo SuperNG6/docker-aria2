@@ -154,14 +154,7 @@ pub fn torrent(task: &Task, hash: Option<&str>, mode: &str) -> io::Result<()> {
         "rename" => ("重命名 .torrent 文件", task.dir.join(named)),
         "backup" => ("备份 .torrent 文件", backup.join(format!("{hash}.torrent"))),
         "backup-rename" => ("重命名并备份 .torrent 文件", backup.join(named)),
-        _ => {
-            log!(
-                WARNING,
-                "种子处理",
-                "setting.conf 中 handle-torrent 无效，保留原 .torrent 文件"
-            );
-            return Ok(());
-        }
+        _ => return Err(io::Error::other("未知的 handle-torrent 策略")),
     };
     if target == source {
         return Ok(());

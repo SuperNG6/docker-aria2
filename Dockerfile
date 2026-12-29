@@ -4,7 +4,7 @@ FROM superng6/alpine:${ALPINE_VERSION} AS base-s6v2
 FROM superng6/alpine:${ALPINE_VERSION}-s6v3 AS base-s6v3
 
 # 在构建机上交叉编译，避免 ARMv7 依赖目标平台的 Rust 工具链镜像。
-FROM --platform=$BUILDPLATFORM rust:1.90-alpine AS helper
+FROM --platform=$BUILDPLATFORM rust:1.100.1-trixie AS helper
 ARG TARGETARCH
 ARG TARGETVARIANT
 RUN --mount=type=bind,source=src,target=/build/src \
@@ -32,7 +32,7 @@ RUN --mount=type=bind,source=src,target=/build/src \
     cd /build \
     && target=$(cat /rust-target) \
     && CARGO_TARGET_DIR=/tmp/target RUSTFLAGS="-C linker=rust-lld" cargo test --locked --target "$target" --bin aria2-helper --no-run \
-    && find "/tmp/target/$target/debug/deps" -type f -name 'aria2_helper-*' -perm -100 -exec cp {} /contracts \; \
+    && find "/tmp/target/$target/debug" -type f -name 'aria2_helper-*' -perm -100 -exec cp {} /contracts \; \
     && test -x /contracts
 
 FROM scratch AS contracts

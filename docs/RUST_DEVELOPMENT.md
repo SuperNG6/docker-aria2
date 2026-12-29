@@ -1,12 +1,12 @@
 # Rust 开发规范
 
-开发、审查和重构验收遵循[仓库贡献指南](../AGENTS.md)。相关文档包括 [模块设计](RUST_DESIGN.md)、[用户行为](PRD.md)、[原有部署和已确认取舍](DEVELOPMENT_SPEC.md) 和 [日志规范](LOGGING_PRD.md)。设计描述目标架构，已上线的规则以现有用户场景为准。改变删除、覆盖或回收语义须单独说明并补行为测试。
+开发、审查和重构验收遵循[仓库贡献指南](../AGENTS.md)。相关文档包括 [模块设计](RUST_DESIGN.md)、[用户行为](PRD.md)、[原有部署和已确认取舍](DEVELOPMENT_SPEC.md) 和 [日志规范](LOGGING_PRD.md)。当前分支的模块分工见设计文档，用户可见结果以 PRD 和所有者确认的取舍为准。改变删除、覆盖或回收语义须单独说明并补行为测试。
 
 ## 代码组织
 
-- 在仓库根维护一个 Cargo 包和 Cargo.lock，使用 Rust 2024 和稳定版工具链。运行镜像只复制 release 可执行文件。先用标准库，增加依赖时说明解决的问题、目标架构支持和运行成本。
+- 在仓库根维护一个 Cargo 包和 Cargo.lock，使用 Rust 2024 edition。宿主和 CI 由 rustup 读取 `rust-toolchain.toml`，升级时同步更新 `Cargo.toml` 的最低 Rust 版本和 Dockerfile 的编译镜像。运行镜像只复制 release 可执行文件。先用标准库，增加依赖时说明解决的问题、目标架构支持和运行成本。
 - main 负责解析入口、返回进程状态和输出诊断。业务模块不退出进程。纯函数接收显式输入，文件系统和 RPC 操作限定在边界。模块默认私有，只有调用方需要的接口才扩大可见性。
-- 函数和复杂边界用中文解释目的。对外部数据使用 Result、Option 和有意义的枚举。生产路径禁止对用户、RPC 和磁盘数据直接 unwrap 或 expect。不要把未知配置值转换成有破坏性的默认策略。
+- 函数和复杂边界用中文解释目的。对外部数据使用 Result、Option 和有意义的枚举。生产路径禁止对用户、RPC 和磁盘数据直接 unwrap 或 expect。行为开关由 `config.rs` 统一校验，默认值取可选列表首项。保留已确认的默认去重策略。新增选项或调整顺序时同步模板、说明及默认值测试。
 - 路径保留原始字节，用 Path 的组件比较范围。输入路径和通过校验的任务路径要能区分。按参数调用外部命令，禁止拼接 shell 命令。入口输出与诊断分流，后台整理通过私有管道接收设置和 RPC 快照，首个文件路径保持 OS 原始字节。
 - 删除前确认范围和身份。过滤计划必须完整，遍历失败时丢弃部分结果。回收主文件、分片和日志分别记录结果。写配置时仅清理本次创建的临时文件。禁止在日志中包含凭据或完整 RPC 响应。
 
@@ -29,7 +29,7 @@
 
 ## 按改动选择验证
 
-遵循 [AGENTS.md 的验证流程与 Docker 授权边界](../AGENTS.md#开发与验证)。以下是仓库根目录下可按需选用的本地检查。
+遵循 [AGENTS.md 的验证流程与 Docker 授权边界](../AGENTS.md#开发与验证)。在仓库根目录运行 `rustup toolchain install --no-self-update`，让 rustup 按 [rust-toolchain.toml](../rust-toolchain.toml) 安装工具链、rustfmt 和 Clippy。使用 `rustup show active-toolchain` 核对版本。宿主文件测试需要 GNU find 和 GNU mv。以下检查按改动范围选择。
 
 | 目的 | 命令 |
 | --- | --- |

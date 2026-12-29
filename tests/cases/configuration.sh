@@ -36,7 +36,7 @@ core_proxy() {
 config_upgrade_prepare() {
     sed -i 's/^bt-remove-unselected-file-immediately=true$/bt-remove-unselected-file-immediately=false/;s/^max-tries=10$/max-tries=0/' /config/aria2.conf
     printf 'remove-task=recycle\nmove-task=dmof\n' > /config/setting.conf
-    printf '\n# retained-by-upgrade-test\n' >> /config/aria2.conf
+    printf '\n# retained-by-upgrade-test\nrpc-secret=%s\n' "$SECRET" >> /config/aria2.conf
 }
 config_upgrade() {
     assert '保留旧重试策略' grep -Fxq max-tries=0 /config/aria2.conf
@@ -51,6 +51,16 @@ config_upgrade() {
     assert '补充新键的默认值' grep -Fxq move-paused-task=false /config/setting.conf
     assert '保留 aria2 用户配置' grep -Fxq '# retained-by-upgrade-test' /config/aria2.conf
     assert '升级后配置可写' test -w /config/setting.conf
+    if SECRET=wrong-token rpc aria2.getVersion >/dev/null 2>&1; then
+        die '重启后未启用旧卷 rpc-secret'
+    fi
+    local gid
+    gid=$(add_http old-conf.html '{"dir":"/downloads/legacy"}') || die '旧卷鉴权下 HTTP 添加失败'
+    wait_status "$gid" complete
+    eventually 15 'hook 使用旧卷密钥查询任务并按 dmof 移动' test -f /downloads/completed/legacy/old-conf.html
+    printf 'udp://127.0.0.1:9/announce\n' > /tmp/legacy-trackers
+    SECRET='' CTU=file:///tmp/legacy-trackers aria2-helper tracker rpc
+    assert 'Tracker 使用旧卷密钥更新' jq -e '.result."bt-tracker" == "udp://127.0.0.1:9/announce"' <<< "$(rpc aria2.getGlobalOption)"
 }
 ownership() {
     local pid gid
@@ -93,7 +103,7 @@ rpc_tls_prepare() {
     assert '安装测试证书' cp /tmp/tests/tls/cert.pem /config/ssl/rpc.crt
     assert '安装测试私钥' cp /tmp/tests/tls/key.pem /config/ssl/rpc.key
     # 先补换行：旧版模板末尾没有换行，直接追加会拼到最后一行的值里。
-    printf '\nrpc-secure=true\nrpc-certificate=/config/ssl/rpc.crt\nrpc-private-key=/config/ssl/rpc.key\n' >> /config/aria2.conf
+    printf '\nrpc-secure\nrpc-certificate=/config/ssl/rpc.crt\nrpc-private-key=/config/ssl/rpc.key\n' >> /config/aria2.conf
 }
 rpc_tls() {
     local gid

@@ -1,5 +1,5 @@
 //! curl 负责传输，Rust 负责 JSON-RPC 契约，凭据经 stdin 发送。
-use crate::var;
+use crate::{init, var};
 use serde_json::{Value, json};
 use std::{
     io::{self, Write},
@@ -64,11 +64,17 @@ fn request(url: &str, body: &[u8], limit: &str) -> io::Result<Value> {
     decode(&out.stdout)
 }
 pub fn call(method: &str, params: &[Value]) -> io::Result<Value> {
-    let body = serde_json::to_vec(&payload(method, params, &var("SECRET", "")))?;
+    let secret = var("SECRET", "");
+    let text = if secret.is_empty() {
+        std::fs::read_to_string(init::CONF)?
+    } else {
+        String::new()
+    };
+    let body = serde_json::to_vec(&payload(method, params, init::rpc_secret(&secret, &text)))?;
     request(&address(false), &body, "15").or_else(|_| request(&address(true), &body, "15"))
 }
-pub fn ready(url: &str) -> bool {
-    let body = payload("aria2.getVersion", &[], &var("SECRET", "")).to_string();
+pub fn ready(url: &str, secret: &str) -> bool {
+    let body = payload("aria2.getVersion", &[], secret).to_string();
     request(url, body.as_bytes(), "1").is_ok()
 }
 pub fn status(gid: &str) -> io::Result<Value> {

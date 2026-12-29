@@ -176,7 +176,7 @@ fn parts() {
     bt::parts(&t, Some(HASH), None);
     assert!(source.exists() && read("/config/logs/delete.log").contains("[WARNING] [分片清理]"));
     permissions(dir, 0o755);
-    storage::recycle(&t, Some(HASH)).unwrap();
+    storage::recycle(&t, "0123456789abcdef", Some(HASH)).unwrap();
     let dest = Path::new("/downloads/recycle/movie.aria2.parts").join(&name);
     assert!(dest.exists() && !source.exists());
     assert!(dir.join(invalid).exists() && dir.join(format!("{HASH}.4")).is_symlink());
@@ -190,11 +190,62 @@ fn parts() {
     fs::create_dir(t.source.as_path()).unwrap();
     storage::remove(&t, Some(HASH)).unwrap();
     assert!(!source.exists());
+
+    // 移动选项拼错时不执行过滤或移动，仍清理控制文件和本任务的有效分片。
+    fs::write(init::SETTINGS, "move-task=flase\ncontent-filter=true\n").unwrap();
+    fs::write("/config/文件过滤.conf", "exclude-file=txt\n").unwrap();
+    let movie = fixture("movie", &[("movie.mkv", 8), ("keep.txt", 4)]);
+    fs::write("/downloads/movie.aria2", "CONTROL").unwrap();
+    fs::write(&source, format!("aria2-parts/1 {name} 0 1 16384\nX")).unwrap();
+    let other = format!("{}.2", "b".repeat(40));
+    fs::write(
+        dir.join(&other),
+        format!("aria2-parts/1 {other} 0 1 16384\nY"),
+    )
+    .unwrap();
+    events::test_finish(task("/downloads", "movie", false), HASH).unwrap();
+    assert!(movie.as_path().join("movie.mkv").is_file());
+    assert!(movie.as_path().join("keep.txt").is_file());
+    assert!(!Path::new("/downloads/completed/movie").exists());
+    assert!(!Path::new("/downloads/movie.aria2").exists() && !source.exists());
+    assert!(dir.join(other).is_file());
+    assert_eq!(read(dir.join(format!("{HASH}.3"))), "user");
+
+    // 重名后时间戳放不下时，主目录、分片和日志必须使用同一个 GID 落点。
+    let long = "剧".repeat(80);
+    let t = task("/downloads", &long, true);
+    let gid = "0123456789abcdef";
+    let old = t.target.join(&long);
+    let dest = t.target.join(gid);
+    fs::create_dir(&old).unwrap();
+    fs::write(old.join("keep"), "old").unwrap();
+    fs::create_dir(t.source.as_path()).unwrap();
+    fs::write(&t.first, "new").unwrap();
+    let parts = storage::suffix(t.source.as_path(), ".aria2.parts");
+    fs::create_dir(&parts).unwrap();
+    fs::write(
+        parts.join(&name),
+        format!("aria2-parts/1 {name} 0 1 16384\nX"),
+    )
+    .unwrap();
+    storage::recycle(&t, gid, Some(HASH)).unwrap();
+    assert_eq!(read(old.join("keep")), "old");
+    assert_eq!(read(dest.join("movie.mkv")), "new");
+    assert!(storage::suffix(&dest, ".aria2.parts").join(name).is_file());
+    assert!(!parts.exists() && !t.source.as_path().exists());
+    let log = read("/config/logs/recycle.log");
+    assert!(log.contains(&format!(
+        "{} -> {}",
+        t.source.as_path().display(),
+        dest.display()
+    )));
+    assert!(!log.contains("回收失败转删除"));
 }
 #[test]
 #[ignore]
 fn move_fallback() {
     volume();
+    fs::write(init::SETTINGS, "move-task=true\n").unwrap();
     let src = fixture("fallback", &[("keep.mp4", 10)]);
     let hash = format!("{HASH}.2");
     let parts = Path::new("/downloads/fallback.aria2.parts");
@@ -235,6 +286,21 @@ fn move_fallback() {
     fs::write("/downloads/completed/sub", "file").unwrap();
     events::test_finish(task("/downloads/sub", "task", false), HASH).unwrap();
     assert!(read("/config/logs/move.log").contains("无法创建目标文件夹"));
+
+    // 只有回退时才检查链接。主目标成功不受影响，两处失败保留源文件。
+    let fallback = "/downloads/move-failed";
+    fs::rename(fallback, "/downloads/saved").unwrap();
+    symlink("/downloads/saved", fallback).unwrap();
+    let normal = fixture("normal", &[("keep", 1)]);
+    events::test_finish(task("/downloads", "normal", false), HASH).unwrap();
+    assert!(!normal.as_path().exists() && Path::new("/downloads/completed/normal/keep").is_file());
+    permissions("/downloads/completed", 0o555);
+    let kept = fixture("blocked", &[("keep", 1)]);
+    assert!(events::test_finish(task("/downloads", "blocked", false), HASH).is_err());
+    assert!(kept.as_path().join("keep").is_file());
+    assert!(!Path::new("/downloads/saved/blocked").exists());
+    assert!(Path::new("/downloads/saved/fallback/keep.mp4").is_file());
+    assert!(read("/config/logs/move.log").contains("目录为软链接: /downloads/move-failed"));
 }
 #[test]
 #[ignore]
@@ -270,6 +336,8 @@ fn paths() {
 #[ignore]
 fn torrent() {
     volume();
+    // 关闭新元数据保存后，旧卷中已有的种子仍按配置处理。
+    assert_eq!(std::env::var("SMD").as_deref(), Ok("false"));
     let dir = Path::new("/downloads");
     let source = dir.join(format!("{HASH}.torrent"));
     let backup = Path::new("/config/backup-torrent");
@@ -279,11 +347,12 @@ fn torrent() {
         ("rename", dir.join("movie.torrent")),
         ("backup", backup.join(format!("{HASH}.torrent"))),
         ("backup-rename", backup.join("movie.torrent")),
-        ("future", source.clone()),
+        ("future", backup.join("movie.torrent")),
         ("delete", PathBuf::new()),
     ] {
         fs::write(&source, "torrent").unwrap();
-        bt::torrent(&t, Some(HASH), mode).unwrap();
+        let settings = Settings::from_snapshot(&format!("handle-torrent={mode}")).unwrap();
+        bt::torrent(&t, Some(HASH), settings.torrent()).unwrap();
         if mode != "delete" {
             assert_eq!(read(&target), "torrent");
             fs::remove_file(target).unwrap();
@@ -344,6 +413,8 @@ fn a2b_scheme() {
             "http://127.0.0.1:6800/jsonrpc",
         ),
         ("rpc-secure=true\n", "https://127.0.0.1:6800/jsonrpc"),
+        ("rpc-secure\r\n", "https://127.0.0.1:6800/jsonrpc"),
+        ("rpc-secure=\n", "https://127.0.0.1:6800/jsonrpc"),
     ] {
         assert_eq!(rpc::address(init::secure(conf)), expected);
     }

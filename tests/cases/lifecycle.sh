@@ -132,7 +132,8 @@ move_storage() {
 }
 repeat_task() {
     local gid
-    setting remove-repeat-task true
+    # 拼写错误仍使用默认的去重策略。repeat-active 另测显式 true。
+    setting remove-repeat-task flase
     mkdir /downloads/completed/fixture-task
     printf OLD > /downloads/completed/fixture-task/old
     gid=$(add_torrent multi) || die '重复任务添加失败'
@@ -140,6 +141,7 @@ repeat_task() {
     eventually 15 '重复任务清理完成' hook_idle
     absent /downloads/fixture-task
     equal OLD "$(cat /downloads/completed/fixture-task/old)" '已有副本完整'
+    assert '保留原配置便于修正' grep -Fxq remove-repeat-task=flase /config/setting.conf
 }
 pause_task() {
     local mode=$1 gid hash dir=/downloads/fixture-task.aria2.parts

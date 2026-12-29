@@ -1,5 +1,7 @@
 ## '#'开头为注释内容, 选项都有相应的注释说明, 根据需要修改 ##
-## 被注释的选项使用的是默认值, 建议在需要使用时再取消注释  ##
+## 行内“默认”指核心默认值。容器每次启动都会更新四个事件入口、RPC 与 BT 端口、
+## bt-save-metadata 和 file-allocation。请通过环境变量修改受管选项。
+## 文件整理、回收和去重请编辑 /config/setting.conf。
 
 ## RPC相关设置 ##
 
@@ -7,13 +9,13 @@
 enable-rpc=true
 # 允许所有来源, 默认:false
 rpc-allow-origin-all=true
-# 允许非外部访问, 默认:false
+# 监听所有网络接口，默认 false。请限制对 RPC 端口的访问。
 rpc-listen-all=true
 # 事件轮询方式, 取值:[epoll, kqueue, port, poll, select], 不同系统默认值不同
 #event-poll=select
 # RPC监听端口, 端口被占用时可以修改, 默认:6800
 rpc-listen-port=6800
-# 设置的RPC授权令牌, v1.18.4新增功能, 取代 --rpc-user 和 --rpc-passwd 选项
+# 非空 SECRET 优先于此处的 rpc-secret。镜像默认值 yourtoken 是公开令牌，请务必更换。
 #rpc-secret=yourtoken
 # 设置的RPC访问用户名（1.15.2以上，1.18.6以下版本）, 此选项新版已废弃, 建议改用 --rpc-secret 选项
 #rpc-user=<USER>
@@ -169,10 +171,10 @@ http-want-digest=false
 
 ## 执行额外命令 ##
 
-# 下载停止后执行的命令（下载停止包含下载错误和下载完成这两个状态，如果没有单独设置，则执行此项命令。）
+# 删除活动任务时按停止策略处理，下载错误时保留文件。
 # 按 setting.conf 的 remove-task 处理文件：默认只删除.aria2文件，也可移至回收站或删除
 on-download-stop=/aria2/scripts/stop.sh
-# 下载完成后执行的命令（move-task 开启时移动文件或文件夹到/downloads/completed）
+# 下载及做种结束后执行。move-task 开启时移动文件或文件夹到 /downloads/completed。
 on-download-complete=/aria2/scripts/completed.sh
 # 下载错误后执行的命令（下载停止包含下载错误这个状态，如果没被设置或被注释，则执行下载停止后执行的命令。）
 #on-download-error=

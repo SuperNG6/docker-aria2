@@ -45,7 +45,7 @@ fn banner_explains_invalid_settings_without_echoing_credentials() {
     let mut settings = std::fs::File::create_new(&file).unwrap();
     writeln!(
         settings,
-        "move-task=treu\nhandle-torrent=https://example.invalid/private\nremove-task=privateToken"
+        "move-task=treu\nhandle-torrent=https://example.invalid/private\nremove-task=privateToken\nremove-repeat-task=flase"
     )
     .unwrap();
     let out = Command::new(HELPER)
@@ -59,6 +59,10 @@ fn banner_explains_invalid_settings_without_echoing_credentials() {
     assert!(out.status.success());
     let banner = String::from_utf8(out.stdout).unwrap();
     assert!(banner.contains("move-task=treu") && banner.contains("⚠ 任务配置存在异常"));
+    assert!(banner.contains("按 move-task=false 处理"));
+    assert!(banner.contains("按 remove-repeat-task=true 处理"));
+    assert!(banner.contains("按 remove-task=rmaria 处理"));
+    assert!(banner.contains("按 handle-torrent=backup-rename 处理"));
     assert!(banner.contains("remove-task=已隐藏") && banner.contains("handle-torrent=已隐藏"));
     assert!(!banner.contains("✓ 启动配置检查完成"));
     assert!(!banner.contains("privateToken") && !banner.contains("example.invalid"));
@@ -90,4 +94,31 @@ fn banner_shows_actual_setting_names_and_paths() {
         banner.contains("/config/backup-torrent") && banner.contains("bt-tracker-proxy: [启用]")
     );
     assert!(!banner.contains("private.invalid") && !banner.contains("fixture-token"));
+}
+
+#[test]
+fn banner_uses_existing_rpc_settings_and_explains_smd() {
+    let dir = std::env::temp_dir().join(format!("aria2-legacy-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let conf = dir.join("aria2.conf");
+    let settings = dir.join("setting.conf");
+    std::fs::write(&conf, "rpc-secure\r\nrpc-secret=oldToken\r\n").unwrap();
+    std::fs::write(&settings, "handle-torrent=delete\nremove-task=oldToken\n").unwrap();
+    let out = Command::new(HELPER)
+        .arg("banner")
+        .arg(&conf)
+        .arg(&settings)
+        .env("SECRET", "")
+        .env("SMD", "false")
+        .output()
+        .unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    assert!(out.status.success());
+    let banner = String::from_utf8(out.stdout).unwrap();
+    assert!(banner.contains("RPC协议: HTTPS"));
+    assert!(banner.contains("RPC鉴权 (rpc-secret): [已配置]"));
+    assert!(banner.contains("remove-task=已隐藏"));
+    assert!(!banner.contains("oldToken") && out.stderr.is_empty());
+    assert!(banner.contains("handle-torrent=delete"));
+    assert!(banner.contains("删除 .torrent [SMD=false，仍处理已有的元数据种子]"));
 }

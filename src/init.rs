@@ -59,7 +59,15 @@ pub fn option<'a>(text: &'a str, key: &str) -> Option<&'a str> {
 }
 pub fn secure(text: &str) -> bool {
     option(text, "rpc-secure")
-        .is_some_and(|s| s.split('#').next().is_some_and(|v| v.trim() == "true"))
+        .is_some_and(|s| s.is_empty() || s.split('#').next().is_some_and(|v| v.trim() == "true"))
+}
+/// aria2c 只在 SECRET 非空时收到命令行覆盖，其他 RPC 客户端沿用相同优先级。
+pub fn rpc_secret<'a>(secret: &'a str, text: &'a str) -> &'a str {
+    if secret.is_empty() {
+        option(text, "rpc-secret").unwrap_or_default()
+    } else {
+        secret
+    }
 }
 fn managed() -> Vec<(&'static str, String)> {
     vec![
@@ -227,10 +235,12 @@ pub fn service(name: &str) -> io::Result<()> {
             cmd
         }
         "aria2b" if var("A2B", "false") == "true" => {
-            let url = rpc::address(secure(&fs::read_to_string(CONF)?));
+            let text = fs::read_to_string(CONF)?;
+            let url = rpc::address(secure(&text));
+            let secret = rpc_secret(&secret, &text);
             log!(INFO, "Aria2B", "服务已启用，等待 Aria2 RPC 就绪");
             let ready = (0..30).any(|_| {
-                if rpc::ready(&url) {
+                if rpc::ready(&url, secret) {
                     return true;
                 }
                 sleep(Duration::from_secs(1));
@@ -242,7 +252,7 @@ pub fn service(name: &str) -> io::Result<()> {
                 log!(WARNING, "Aria2B", "未确认 RPC 就绪，继续启动 Aria2B");
             }
             let mut cmd = Command::new("aria2b");
-            cmd.args(["-c", CONF, "-u", &url, "-s", &secret]);
+            cmd.args(["-c", CONF, "-u", &url, "-s", secret]);
             if var("A2B_DISABLE_LOG", "false") == "true" {
                 cmd.stdout(Stdio::null()).stderr(Stdio::null());
             }
@@ -273,6 +283,10 @@ pub fn service(name: &str) -> io::Result<()> {
 fn options() {
     assert!(!secure("#rpc-secure=true\nrpc-secure=false"));
     assert!(secure(" rpc-secure = true # local"));
+    assert!(!secure("#rpc-secure"));
+    assert!(secure("rpc-secure=false\n rpc-secure \r\n"));
+    assert!(secure("rpc-secure= \r\n"));
+    assert!(!secure("rpc-secure\nrpc-secure=false"));
     assert_eq!(option("x=false\n x = true\r\n", "x"), Some("true"));
     let input = "# old\r\nother=yes\nx=2\nx=1\n#x=1";
     let out = patch(
@@ -289,4 +303,12 @@ fn options() {
     );
     assert_eq!(restart_hours("false"), None);
     assert_eq!(restart_hours("33h"), Some(2));
+}
+
+#[test]
+fn rpc_secret_follows_aria2_overrides() {
+    let conf = "rpc-secret=old\r\n rpc-secret = a=b#c \r\n#rpc-secret=ignored";
+    assert_eq!(rpc_secret("", conf), "a=b#c");
+    assert_eq!(rpc_secret("override", conf), "override");
+    assert_eq!(rpc_secret("", "#rpc-secret=ignored"), "");
 }

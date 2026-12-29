@@ -61,29 +61,34 @@ pub struct Task {
     pub completed_dir: Option<PathBuf>,
 }
 
-impl Task {
-    /// 防止父目录链接将操作引到其他任务或卷外。任务尚未创建的部分允许缺失。
-    pub fn validate_dirs(&self) -> std::io::Result<()> {
-        for path in [self.source.as_path().parent(), Some(self.target.as_path())]
-            .into_iter()
-            .flatten()
-        {
-            for dir in path.ancestors().take_while(|p| *p != Path::new(ROOT)) {
-                match std::fs::symlink_metadata(dir) {
-                    Ok(m) if m.is_symlink() => {
-                        return Err(std::io::Error::other("任务路径经过软链接，跳过处理"));
-                    }
-                    Ok(_) => {}
-                    Err(e)
-                        if matches!(
-                            e.kind(),
-                            std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-                        ) => {}
-                    Err(e) => return Err(e),
-                }
+/// 防止目录链接将操作引到其他任务或卷外。尚未创建的部分允许缺失。
+pub fn validate_dir(path: &Path) -> std::io::Result<()> {
+    for dir in path.ancestors().take_while(|p| *p != Path::new(ROOT)) {
+        match std::fs::symlink_metadata(dir) {
+            Ok(m) if m.is_symlink() => {
+                return Err(std::io::Error::other(format!(
+                    "目录为软链接: {}",
+                    dir.display()
+                )));
             }
+            Ok(_) => {}
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) => {}
+            Err(e) => return Err(e),
         }
-        Ok(())
+    }
+    Ok(())
+}
+
+impl Task {
+    pub fn validate_dirs(&self) -> std::io::Result<()> {
+        if let Some(parent) = self.source.as_path().parent() {
+            validate_dir(parent)?;
+        }
+        validate_dir(&self.target)
     }
 
     /// HTTP 的 out 可以含分类目录。只有多文件任务或带子目录的 BT 才整目录操作。
