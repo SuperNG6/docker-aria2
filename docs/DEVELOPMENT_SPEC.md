@@ -23,6 +23,8 @@ Dockerfile 的全局构建参数 `S6_VERSION` 同时选择下载核心的 `build
 
 builder 从最新 release 下载 SuperNG6/aria2 静态 aria2c 和 AriaNg AllInOne，使用基础镜像自带的 BusyBox unzip 提取 `index.html`。核心从同一发布标签下载目标压缩包与 SHA256SUMS，校验通过后检查即时清理、Tracker 代理及增强重试选项。镜像保留 `/aria2/core.version` 和 `/aria2/build-info.json`，CI 核对可执行文件摘要及 CA 证书。最终镜像只额外安装通用依赖 `darkhttpd`。测试工具和 Rust 编译器不复制进运行镜像。
 
+**BT 小文件过滤的发布顺序**。先发布带有 `BitTorrent File Filter` 标识与 `--bt-min-file-size` 选项的 SuperNG6/aria2 Linux 静态包及校验文件，再发布支持该能力的 SuperNG6/AriaNg AllInOne。确认两个仓库的 `releases/latest` 均已指向相应版本，最后重新构建并验证 Docker 开发版。Dockerfile 检查核心 `--version` 的标识、`--help=#all` 的选项及 AllInOne 的 `index.html` 中的这两项。实际 RPC 能力由 `aria2.getVersion` 的 `enabledFeatures` 标识确认，`aria2.getGlobalOption` 用于读取默认阈值。构建不会读取本地其他仓库源码，现有镜像标签也不会随源码自动更新。
+
 `VARIANT=a2b` 额外安装 `iptables`、`iptables-legacy` 和 `ipset`。按 `TARGETARCH`、`TARGETVARIANT` 从 SuperNG6/aria2b 最新发布下载 Rust 静态程序 `aria2b-linux-{amd64,arm64,armv7}`，其他平台构建失败。用同一标签的 `SHA256SUMS` 校验程序、`LICENSE` 和 `licenses.tar.gz`，许可文件放在 `/usr/share/licenses/aria2b/`。核对 `aria2b --version` 后将版本写入 `/aria2/build-date`。`standard` 不下载这些文件并删除 aria2b 服务目录。`A2B_DEFAULT` 与变体配套，供运行时默认开关使用。仓库的 Compose 示例和 CI 为 a2b 提供 `NET_ADMIN`，并在可用时只读挂载 `/lib/modules`。
 
 builder 在目标架构环境运行，按 `uname -m` 选择 aria2c 资产。映射为 `x86_64 → amd64`、`aarch64 → arm64`、`armv7l → armv7`、`i386/i686 → i386`。仅前三种进入 CI 和发布矩阵。i386 仅保留标准版构建映射。未知架构构建失败。本地使用 `./build.sh [standard|a2b|all] [s6v2|s6v3|all]` 同时设置 `VARIANT` 与 `A2B_DEFAULT`。默认 `--no-cache`，使最新上游 release 在重建时重新下载。
@@ -60,6 +62,8 @@ services.d  由 s6 监管 aria2c、webui、aria2b
 `FA` 仅接受 `falloc`、`trunc`、`prealloc`、`none`，其他值回退 `falloc`。非空 `SECRET`、`CACHE`、`QUIET` 由 aria2c 命令行传入。`SECRET` 为空时，启动横幅、aria2b、事件 hook 和 Tracker RPC 均沿用 `aria2.conf` 的 `rpc-secret`，不改写旧密钥。
 
 `11-version` 从已有 aria2.conf 或首次安装模板读取即时清理和代理开关，代理地址仅显示启用状态。两个开关读取时忽略键值两端空白，重复项取最后一条，布尔键省略值视为启用。服务入口将 `BT_TRACKER_PROXY`、`BT_TRACKER_PROXY_REMOTE_DNS`、`BT_TRACKER_PROXY_UDP` 作为命令行覆盖传给 aria2c，不改配置文件。地址显式为空时停用专用代理，布尔值为空时继承配置。用户名与密码保留在配置文件内。默认值及升级方法见 [下载核心](configuration.md#下载核心)。
+
+`11-version` 显示 `BT_MIN_FILE_SIZE` 或文件中最后的 `bt-min-file-size`，旧卷缺键按 0 显示。仅显式设置环境变量时才向 aria2c 传入 `--bt-min-file-size=100MB` 这样的参数，`0MB` 等同于 `0`。不写回配置。横幅和命令行共用简单的格式检查，防止输出误填的凭据或传入换行符。完整配置和数值范围由核心校验。
 
 ## 5. 下载事件处理
 
@@ -116,6 +120,7 @@ services.d  由 s6 监管 aria2c、webui、aria2b
 
 | 行为 | 结论与理由 |
 | --- | --- |
+| BT 小文件过滤面向普通用户，只提供大写 MB 整数阈值和 0 关闭 | 复用配置读取和核心校验，避免维护第二套解析器。核心先解析配置文件，再应用命令行覆盖。即使设置了环境变量，文件中已有的错误行仍需修正。选文件由核心完成，helper 不轮询任务、不改选文件或改变清理策略。 |
 | `40-config` 每次启动对 `/config`、`/www`、`/downloads` 执行 `chown -R` | 有意为之。 |
 | `move-task=dmof` 跳过下载目录为 `/downloads` 且文件数为 1 的任务，包括自带文件夹的单文件种子 | 既定语义。 |
 | `setting.conf` 每项的首个选项为默认值 | 缺失、留空或拼错时只回退该项。保持默认去重，`remove-repeat-task` 拼错仍按 `true` 执行。希望关闭时须显式填写 `false`。 |
