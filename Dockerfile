@@ -58,7 +58,10 @@ RUN case "$(uname -m)" in \
     && test -s core.sha256 && sha256sum -c core.sha256 \
     && tar -xzf "$FILE" ./aria2c ./build-info.json \
     && echo "$TAG" > core.version \
+    && ./aria2c --no-conf --version > version \
     && ./aria2c --no-conf --help=#all > options \
+    && if ! grep -Fq 'BitTorrent File Filter' version || ! grep -Fq -- '--bt-min-file-size=' options; then \
+        echo "aria2 $TAG 缺少 BitTorrent File Filter 标识或 --bt-min-file-size 选项，请先发布配套核心" >&2; exit 1; fi \
     && grep -q -- '--bt-remove-unselected-file-immediately' options \
     && grep -q -- '--bt-tracker-proxy=' options \
     && grep -q -- '--retry-on-unknown' options
@@ -71,6 +74,8 @@ RUN LATEST_URL=$(curl -fsSL -o /dev/null -w '%{url_effective}' \
        "https://github.com/SuperNG6/AriaNg/releases/download/${VER}/AriaNg-${VER}-AllInOne.zip" \
     && busybox unzip -p /tmp/ariang.zip index.html > /tmp/index.html \
     && test -s /tmp/index.html \
+    && if ! grep -Fq 'BitTorrent File Filter' /tmp/index.html || ! grep -Fq 'bt-min-file-size' /tmp/index.html; then \
+        echo "AriaNg $VER 缺少 BitTorrent File Filter 标识或 bt-min-file-size 选项，请先发布配套 AllInOne" >&2; exit 1; fi \
     && echo "${VER}" > /tmp/ariang.ver
 
 

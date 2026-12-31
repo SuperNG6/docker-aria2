@@ -7,9 +7,11 @@ identity() {
     assert '下载目录可写' test -w /downloads
     assert '默认文件预分配' grep -Fxq file-allocation=falloc /config/aria2.conf
     assert '保存磁力元数据' grep -Fxq bt-save-metadata=true /config/aria2.conf
+    assert 'RPC 标识支持原生 BT 小文件过滤' jq -e '.result.enabledFeatures | index("BitTorrent File Filter") != null' <<< "$(rpc aria2.getVersion)"
     local opts
     opts=$(rpc aria2.getGlobalOption)
     assert '增强核心配置经 RPC 生效' jq -e '.result |
+        ."bt-min-file-size" == "0" and
         ."bt-remove-unselected-file-immediately" == "true" and ."bt-remove-unselected-file" == "false" and
         ."min-split-size" == "1048576" and ."piece-length" == "262144" and
         ."max-concurrent-downloads" == "10" and ."retry-wait" == "10" and
@@ -34,11 +36,14 @@ core_proxy() {
     if grep -q '^bt-tracker-proxy=' /config/aria2.conf; then die '环境变量不应写回代理'; fi
 }
 config_upgrade_prepare() {
+    sed -i 's/^bt-min-file-size=0$/bt-min-file-size=100MB/' /config/aria2.conf
     sed -i 's/^bt-remove-unselected-file-immediately=true$/bt-remove-unselected-file-immediately=false/;s/^max-tries=10$/max-tries=0/' /config/aria2.conf
     printf 'remove-task=recycle\nmove-task=dmof\n' > /config/setting.conf
     printf '\n# retained-by-upgrade-test\nrpc-secret=%s\n' "$SECRET" >> /config/aria2.conf
 }
 config_upgrade() {
+    assert '保留 BT 小文件过滤阈值' grep -Fxq bt-min-file-size=100MB /config/aria2.conf
+    assert '沿用旧卷 BT 阈值' jq -e '.result."bt-min-file-size" == "100MB"' <<< "$(rpc aria2.getGlobalOption)"
     assert '保留旧重试策略' grep -Fxq max-tries=0 /config/aria2.conf
     assert '保留用户即时清理开关' grep -Fxq bt-remove-unselected-file-immediately=false /config/aria2.conf
     # 每一条断言独立失败，不让后面的键存在检查掩盖用户值丢失。

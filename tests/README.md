@@ -94,7 +94,7 @@ bash tests/run.sh local/aria2:a2b-latest-s6v3 a2b
 | `recycle-active` | RPC 删除已有部分进度的任务 | 文件整体进入回收站，`.aria2` 不残留 |
 | `recycle-failure` | 回收目标不可写、RPC 删除任务 | 遵守项目已接受的永久删除退路，并记录日志 |
 | `reserved` | 下载目录带尾斜杠、BT 根目录叫 completed | 停止时不得整体操作历史共享目录 |
-| `config-upgrade` | 精简非默认配置、真实重启同一容器 | 用户值保留、新键补齐、键唯一、仍可写；空 `SECRET` 时 hook 和 Tracker 使用旧卷 `rpc-secret` |
+| `config-upgrade` | 精简非默认配置、真实重启同一容器 | 保留 `bt-min-file-size=100MB` 并经 RPC 确认阈值，行为设置补齐缺项、键唯一、仍可写。空 `SECRET` 时 hook 和 Tracker 使用旧卷 `rpc-secret` |
 | `http-nested` | HTTP 下载到多级、带特殊字符的分类子目录 | 移动后空子目录逐级清理，仍有内容的分类目录保留 |
 | `complex-bt` | 多级目录、中文/方括号/逗号/单引号名称的 BT 完成 | 结构完整移动，过滤与空目录清理正确 |
 | `magnet` | 零配置用户添加磁力链接（本地做种端 + 静态 tracker） | 元数据接续为下载任务；默认不移动、种子按任务名备份、无残留控制文件 |
