@@ -15,7 +15,7 @@ RUNTIME_CASES=(identity core-proxy core-selection http http-nested complex-bt ma
     stop-inactive reserved ownership-root ownership-custom config-upgrade hook-registration rpc-tls)
 # 需要 root 观察 s6 服务的场景
 ROOT_CASES=()
-[ "${VARIANT}" != a2b ] || ROOT_CASES+=(a2b-restart)
+[ "${VARIANT}" != a2b ] || ROOT_CASES+=(a2b-default a2b-restart)
 # 先执行 "<场景>-prepare"，再重启容器，最后断言
 RESTART_CASES=(config-upgrade hook-registration rpc-tls)
 # 含固定等待的慢场景先启动，并行时总耗时由它们决定
@@ -113,6 +113,8 @@ wait_ready() {
 scenario_args() {
     local name=$1
     case "${name}" in
+        a2b-default) printf '%s\n' --network none ;;
+        a2b-restart) printf '%s\n' --network none -e CRA2B=2h ;;
         lib:torrent) printf '%s\n' -e SMD=false ;;
         core-proxy) printf '%s\n' -e BT_TRACKER_PROXY=socks5://127.0.0.1:17890 -e BT_TRACKER_PROXY_REMOTE_DNS=false -e BT_TRACKER_PROXY_UDP=false ;;
         cross-device) printf '%s\n' --tmpfs '/downloads/completed:rw,size=32m' ;;

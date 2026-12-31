@@ -300,7 +300,7 @@ jobs:
           #   amd64：Rust 版在防火墙初始化后就会输出“已启动”。
           #          用 DEV=1 的扫描结果确认它还成功连接了 aria2c 并通过鉴权。
           #   arm64/arm-v7：即使宿主支持 ipset，用户态 QEMU 也可能不支持
-          #          NETLINK_NETFILTER。ARM 检查 RPC、WebUI 和重启计划，
+          #          NETLINK_NETFILTER。ARM 检查 RPC、WebUI、s6 服务和默认无定时重启，
           #          aria2b 的防火墙初始化由原生 amd64 作业验证。
           REQUIRE_A2B_READY=0
           if [ "${A2B_ENABLED}" = "true" ] && [ "${PLATFORM}" = "linux/amd64" ]; then
@@ -317,11 +317,16 @@ jobs:
               && jq -e '.result.version' /tmp/aria2-rpc.json >/dev/null \
               && curl -fsS "http://127.0.0.1:${WEB_PORT}/" >/dev/null 2> /tmp/aria2-web.err; then
               # aria2c RPC + WebUI 已就绪
-              if [ "${A2B_ENABLED}" = "true" ] \
-                && ! docker exec "${CONTAINER_NAME}" crontab -l \
-                  | grep -F 's6-svc -r /var/run/s6/services/aria2b # restart-aria2b' >/dev/null; then
-                echo "a2b 定时重启任务未使用 s6 服务重启命令"
-                exit 1
+              if [ "${A2B_ENABLED}" = "true" ]; then
+                cron=$(docker exec "${CONTAINER_NAME}" crontab -l)
+                if [[ "$cron" == *restart-aria2b* ]]; then
+                  echo "默认不应注册 aria2b 定时重启任务"
+                  exit 1
+                fi
+                if ! docker exec "${CONTAINER_NAME}" s6-svstat /var/run/s6/services/aria2b | grep '^up ' >/dev/null; then
+                  sleep 2
+                  continue
+                fi
               fi
               if [ "${REQUIRE_A2B_READY}" = "1" ]; then
                 if docker logs "${CONTAINER_NAME}" 2>&1 \

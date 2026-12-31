@@ -53,6 +53,7 @@ jobs:
             if apk info -e jq || apk info -e findutils; then exit 1; fi
             test -x /aria2/scripts/completed.sh
             if [ "$VARIANT" = a2b ]; then
+              test "$CRA2B" = false
               if command -v node; then exit 1; fi
               tag=$(sed -n "s/^docker-aria2b-//p" /aria2/build-date)
               test -n "$tag"

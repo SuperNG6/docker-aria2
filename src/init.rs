@@ -132,7 +132,10 @@ pub fn write_conf(path: &Path, options: &[(&str, String)]) -> io::Result<()> {
     Ok(())
 }
 
-pub fn restart_hours(raw: &str) -> Option<u8> {
+pub fn restart_hours() -> Option<u8> {
+    parse_restart_hours(&var("CRA2B", "false"))
+}
+fn parse_restart_hours(raw: &str) -> Option<u8> {
     if raw == "false" {
         return None;
     }
@@ -178,7 +181,7 @@ pub fn configure() -> io::Result<()> {
     }
     if has_a2b()
         && var("A2B", "false") == "true"
-        && let Some(hours) = restart_hours(&var("CRA2B", "2h"))
+        && let Some(hours) = restart_hours()
     {
         log!(INFO, "Aria2B", "计划每 {hours} 小时重启服务");
         cron.push_str(&format!(
@@ -295,8 +298,10 @@ fn options() {
         out,
         "# old\r\nother=yes\nx=3\n#x=1\nbt-tracker=udp://test?a=b&c=d\n"
     );
-    assert_eq!(restart_hours("false"), None);
-    assert_eq!(restart_hours("33h"), Some(2));
+    assert_eq!(parse_restart_hours("false"), None);
+    assert_eq!(parse_restart_hours("2h"), Some(2));
+    assert_eq!(parse_restart_hours("12h"), Some(12));
+    assert_eq!(parse_restart_hours("33h"), Some(2));
 }
 
 #[test]

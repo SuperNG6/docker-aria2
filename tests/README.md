@@ -102,7 +102,8 @@ bash tests/run.sh local/aria2:a2b-latest-s6v3 a2b
 | `ownership-root` / `ownership-custom` | `PUID/PGID` 为 0 或 1234 | aria2c 身份、配置与移动后文件所有者均为指定值 |
 | `hook-registration` | 用户自带 aria2.conf 缺 hook 行、hook 指向别处、末尾无换行，再重启 | 托管键补齐且唯一，用户注释保留，真实完成事件触发 hook |
 | `rpc-tls` | 使用不带值的 `rpc-secure` 后重启 | 明文 RPC 关闭，hook 经 HTTPS 回退仍完成移动 |
-| `a2b-restart`（仅 a2b） | root 执行 crontab 中的 aria2b 定时重启命令 | s6 直接监管唯一的 aria2b 进程，间隔符合 `CRA2B`，aria2b 重启而 aria2c 不受影响 |
+| `a2b-default`（仅 a2b） | 不覆盖镜像的 `CRA2B` | 没有 aria2b 定时重启任务，s6 仍直接监管唯一的 aria2b 进程 |
+| `a2b-restart`（仅 a2b） | 显式设置 `CRA2B=2h`，由 root 执行 crontab 中的定时重启命令 | 间隔为两小时，aria2b 重启而 aria2c 不受影响 |
 | `lib:filter-rules`、`lib:filter-guard`、`lib:filter-failure` | 临时目录和过滤规则 | 校验实际字节数、CRLF、重复规则、全删保护、预检失败和原文件保留 |
 | `lib:paths` | 等价路径及软链接 | 下载根与共享根受保护，源父目录的链接被拒绝 |
 | `lib:torrent` | `SMD=false`，卷中已有元数据种子 | 五种策略按预期处理，未知值按 `backup-rename` 处理，备份失败保留原种子 |

@@ -289,7 +289,7 @@ pub fn print(conf: &Path, settings: &Path) -> io::Result<()> {
         if active {
             row(
                 "定时重启 (CRA2B)",
-                restart_hours(&var("CRA2B", "2h"))
+                restart_hours()
                     .map(|h| format!("每{h}小时"))
                     .unwrap_or_else(|| "[禁用]".into()),
             );

@@ -21,9 +21,17 @@ service_restarted() {
     [ -n "${pid}" ] && [ "${pid}" != "$1" ]
 }
 
+a2b_default() {
+    local cron
+    cron=$(crontab -l)
+    [[ "${cron}" != *restart-aria2b* ]] || die '默认不应注册 aria2b 定时重启任务'
+    eventually 30 '未设置 CRA2B 时 aria2b 仍由 s6 监管' service_stable
+    equal "$(service_pid)" "$(pgrep -x aria2b)" 's6 直接监管唯一的 aria2b 进程'
+}
+
 a2b_restart() {
     local line command before aria2c_pid
-    # 定时任务只能重启 aria2b 服务，不能连带重启 aria2c；默认 CRA2B=2h 对应每两小时一次。
+    # 显式设置 CRA2B=2h 时，定时任务只能重启 aria2b，不能连带重启 aria2c。
     line=$(crontab -l | grep -F '# restart-aria2b') || die '缺少 aria2b 定时重启任务'
     [[ "${line}" == '0 */2 * * * '* ]] || die "定时间隔与 CRA2B=2h 不符: ${line}"
     command=${line#'0 */2 * * * '}
@@ -39,6 +47,7 @@ a2b_restart() {
 }
 
 case "${CASE}" in
+    a2b-default) a2b_default ;;
     a2b-restart) a2b_restart ;;
     *) die "未知场景: ${CASE}" ;;
 esac

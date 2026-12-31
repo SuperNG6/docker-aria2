@@ -6,7 +6,8 @@
 
 - 启动配置、事件 hook、文件整理和 Tracker 更新由 `aria2-helper` 执行。原四个 `.sh` 路径保留为可执行链接。自定义脚本迁移见[配置指南](docs/configuration.md#镜像与升级)。
 - 本地与 CI 使用 Rust 1.100.1。编译阶段使用 `rust:1.100.1-trixie`，运行镜像仍使用 Alpine，保留 s6-overlay v2/v3 和两种镜像变体。
-- `a2b` 镜像切换到 [Rust 版 aria2b](https://github.com/SuperNG6/aria2b/releases/tag/v3.0.0)，按 amd64、arm64、armv7 下载并校验静态程序，移除 Node.js。aria2b 自行重试 RPC 连接，密钥不再出现在 aria2b 命令行中。原有开关、定时重启和 `ab-` 选项继续生效。
+- `a2b` 镜像切换到 [Rust 版 aria2b](https://github.com/SuperNG6/aria2b/releases/tag/v3.0.0)，按 amd64、arm64、armv7 下载并校验静态程序，移除 Node.js。aria2b 自行重试 RPC 连接，密钥不再出现在 aria2b 命令行中。
+- 默认关闭 aria2b 定时重启（`CRA2B=false`）。s6 仍会在进程意外退出后重新启动它。旧 Compose 中显式设置的 `CRA2B=2h` 仍然生效。
 - `setting.conf` 每项第一个可选值为默认值。拼错时仅该项回退，保留原值并告警。去重默认开启，完成后移动默认关闭。未移动的完成任务仍清理控制文件和本任务的有效分片。
 - 回收站重名时优先追加时间戳，名称过长改用 GID。移动回退时拒绝写入软链接目录。
 - 明确 `SMD=false` 时已有元数据种子的处理方式。空 `SECRET` 时遵循旧配置的 `rpc-secret`，支持 `rpc-secure` 省略值的写法。

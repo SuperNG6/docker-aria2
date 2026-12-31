@@ -94,7 +94,7 @@ services.d  由 s6 监管 aria2c、webui、aria2b
 
 [tracker.rs](../src/tracker.rs) 优先尝试 jsDelivr，再尝试 cf.trackerslist.com。自定义 CTU 支持多个来源，合并成功结果并去重。失败的来源按非空地址的顺序从 1 开始编号告警，不打印 URL。每个源最多尝试两次，每次限时三秒。拒绝空列表、无效内容及截断传输。全部失败保留旧值。启动时直接更新受管配置，定时调用 `aria2-helper tracker rpc`，只有 changeGlobalOption 的结果为 OK 才算成功。
 
-30-config 以 [基础周期任务](../root/aria2/conf/rpc-tracker0) 为底稿生成 root crontab。RUT 启用时每天 05:00 更新 Tracker。仅安装且启用 aria2b 时注册服务重启。`CRA2B=false` 关闭重启，其他值提取数字部分，须为不带前导零的 1 至 24，否则回退到 2 小时。写完后启动 crond。
+30-config 以 [基础周期任务](../root/aria2/conf/rpc-tracker0) 为底稿生成 root crontab。RUT 启用时每天 05:00 更新 Tracker。`CRA2B` 未设置或为 `false` 时不注册 aria2b 定时重启任务。仅在已安装且启用 aria2b 并显式指定间隔时注册。沿用原有间隔解析规则，提取的数字须为不带前导零的 1 至 24，否则回退到 2 小时。写完后启动 crond。
 
 ## 7. 验证与发布
 
