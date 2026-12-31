@@ -77,6 +77,7 @@ fn banner_shows_actual_setting_names_and_paths() {
             "root/aria2/conf/setting.conf",
         ])
         .env("SECRET", "fixture-token")
+        .env("BT_MIN_FILE_SIZE", "100MB")
         .env("SMD", "true")
         .env("BT_TRACKER_PROXY", "socks5://private.invalid:1080")
         .env("CTU", "https://private.invalid/list")
@@ -84,6 +85,7 @@ fn banner_shows_actual_setting_names_and_paths() {
         .unwrap();
     assert!(out.status.success());
     let banner = String::from_utf8(out.stdout).unwrap();
+    assert!(banner.contains("bt-min-file-size=100MB"));
     for entry in include_str!("../root/aria2/conf/setting.conf")
         .lines()
         .filter(|line| line.starts_with(|c: char| c.is_ascii_lowercase()))
@@ -109,6 +111,7 @@ fn banner_uses_existing_rpc_settings_and_explains_smd() {
         .arg(&conf)
         .arg(&settings)
         .env("SECRET", "")
+        .env_remove("BT_MIN_FILE_SIZE")
         .env("SMD", "false")
         .output()
         .unwrap();
@@ -116,9 +119,37 @@ fn banner_uses_existing_rpc_settings_and_explains_smd() {
     assert!(out.status.success());
     let banner = String::from_utf8(out.stdout).unwrap();
     assert!(banner.contains("RPC协议: HTTPS"));
+    assert!(banner.contains("bt-min-file-size=0 [关闭]"));
     assert!(banner.contains("RPC鉴权 (rpc-secret): [已配置]"));
     assert!(banner.contains("remove-task=已隐藏"));
     assert!(!banner.contains("oldToken") && out.stderr.is_empty());
     assert!(banner.contains("handle-torrent=delete"));
     assert!(banner.contains("删除 .torrent [SMD=false，仍处理已有的元数据种子]"));
+}
+
+#[test]
+fn banner_keeps_file_threshold_unless_overridden() {
+    let conf = std::env::temp_dir().join(format!("aria2-bt-{}.conf", std::process::id()));
+    let mut file = std::fs::File::create_new(&conf).unwrap();
+    write!(file, "bt-min-file-size=1MB\r\n bt-min-file-size = 2MB \r\n").unwrap();
+    let mut banner = Command::new(HELPER);
+    banner
+        .arg("banner")
+        .arg(&conf)
+        .arg("root/aria2/conf/setting.conf")
+        .env_remove("BT_MIN_FILE_SIZE");
+    let original = banner.output().unwrap();
+    let disabled = banner.env("BT_MIN_FILE_SIZE", "0").output().unwrap();
+    let out = banner
+        .env("BT_MIN_FILE_SIZE", "privateToken")
+        .output()
+        .unwrap();
+    std::fs::remove_file(conf).unwrap();
+    assert!(original.status.success() && disabled.status.success());
+    assert!(String::from_utf8_lossy(&original.stdout).contains("bt-min-file-size=2MB"));
+    assert!(String::from_utf8_lossy(&disabled.stdout).contains("bt-min-file-size=0 [关闭]"));
+    assert!(!out.status.success());
+    let diagnostic = String::from_utf8(out.stderr).unwrap();
+    assert!(diagnostic.contains("BT_MIN_FILE_SIZE") && diagnostic.contains("100MB"));
+    assert!(!diagnostic.contains("privateToken") && out.stdout.is_empty());
 }

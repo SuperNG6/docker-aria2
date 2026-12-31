@@ -151,6 +151,9 @@ seed-time=0
 bt-save-metadata=false
 # 加载已保存的元数据文件，默认:false
 bt-load-saved-metadata=true
+# 新 BT 任务跳过小于阈值的文件，0 关闭。使用大写 MB 后缀，如 100MB。BT_MIN_FILE_SIZE 优先。
+# 单文件、全部小于阈值或已指定 select-file 时保留原选择。
+bt-min-file-size=0
 # 删除未选择文件，默认:false
 bt-remove-unselected-file=false
 # 取消勾选时仅清理本任务新建的未完成文件。保留同级 .aria2.parts 供续传和做种。

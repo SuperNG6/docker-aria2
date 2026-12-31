@@ -55,6 +55,25 @@ pub fn option<'a>(text: &'a str, key: &str) -> Option<&'a str> {
         (k.trim() == key).then(|| v.trim())
     })
 }
+/// 横幅和命令行只接收安全的阈值格式，数值范围交给 aria2c 校验。
+pub fn bt_min_file_size(value: &str) -> io::Result<&str> {
+    if value == "0" {
+        return Ok("0");
+    }
+    if let Some(mb) = value.strip_suffix("MB")
+        && !mb.is_empty()
+        && mb.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Ok(if mb.trim_start_matches('0').is_empty() {
+            "0"
+        } else {
+            value
+        });
+    }
+    Err(io::Error::other(
+        "请检查 BT_MIN_FILE_SIZE 或 /config/aria2.conf 中的 bt-min-file-size，填写整数加大写 MB（如 100MB），或填 0 关闭",
+    ))
+}
 pub fn secure(text: &str) -> bool {
     option(text, "rpc-secure")
         .is_some_and(|s| s.is_empty() || s.split('#').next().is_some_and(|v| v.trim() == "true"))
@@ -222,6 +241,9 @@ pub fn service(name: &str) -> io::Result<()> {
             if !secret.is_empty() {
                 cmd.arg(format!("--rpc-secret={secret}"));
             }
+            if let Ok(value) = env::var("BT_MIN_FILE_SIZE") {
+                cmd.arg(format!("--bt-min-file-size={}", bt_min_file_size(&value)?));
+            }
             for (k, flag) in [
                 ("BT_TRACKER_PROXY", "bt-tracker-proxy"),
                 ("BT_TRACKER_PROXY_REMOTE_DNS", "bt-tracker-proxy-remote-dns"),
@@ -310,6 +332,17 @@ fn rpc_secret_follows_aria2_overrides() {
     assert_eq!(rpc_secret("", conf), "a=b#c");
     assert_eq!(rpc_secret("override", conf), "override");
     assert_eq!(rpc_secret("", "#rpc-secret=ignored"), "");
+}
+
+#[test]
+fn bt_min_file_size_uses_uppercase_mb() {
+    assert_eq!(bt_min_file_size("100MB").unwrap(), "100MB");
+    for value in ["0", "0MB", "000MB"] {
+        assert_eq!(bt_min_file_size(value).unwrap(), "0");
+    }
+    for value in ["", "1", "MB", "-1MB", "1.5MB", "1M", "1mb", "1KB", "1MB\n"] {
+        assert!(bt_min_file_size(value).is_err());
+    }
 }
 
 #[test]

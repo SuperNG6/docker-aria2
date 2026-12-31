@@ -1,6 +1,6 @@
 use crate::{
     config::Settings,
-    init::{allocation, has_a2b, option, restart_hours, rpc_secret, secure},
+    init::{allocation, bt_min_file_size, has_a2b, option, restart_hours, rpc_secret, secure},
     var,
 };
 use serde_json::Value;
@@ -100,6 +100,12 @@ pub fn print(conf: &Path, settings: &Path) -> io::Result<()> {
         option(&text, "bt-remove-unselected-file-immediately"),
         Some("" | "true")
     );
+    let size = env::var("BT_MIN_FILE_SIZE").ok();
+    let threshold = bt_min_file_size(
+        size.as_deref()
+            .or_else(|| option(&text, "bt-min-file-size"))
+            .unwrap_or("0"),
+    )?;
     let has = has_a2b();
     let arch = match env::consts::ARCH {
         "x86_64" => "amd64",
@@ -187,6 +193,13 @@ pub fn print(conf: &Path, settings: &Path) -> io::Result<()> {
     row("文件预分配 (FA)", allocation());
     state("静默模式 (QUIET)", flag("QUIET"));
     state("保存 .torrent (SMD)", flag("SMD"));
+    row(
+        "BT 小文件过滤默认值",
+        format_args!(
+            "bt-min-file-size={threshold}{}",
+            if threshold == "0" { " [关闭]" } else { "" }
+        ),
+    );
     row(
         "BT 取消选择即时清理",
         format_args!("bt-remove-unselected-file-immediately={immediate}"),

@@ -16,6 +16,8 @@ services:
       - WEBUI=true
       - WEBUI_PORT=8080
       - BTPORT=32516
+      # 可选：新 BT 任务跳过小于 100 MB 的文件。未设置沿用 aria2.conf，0 关闭。
+      # - BT_MIN_FILE_SIZE=100MB
       # 按需启用 Tracker 专用代理，用户名和密码写入 /config/aria2.conf
       # - BT_TRACKER_PROXY=socks5://192.168.1.1:7890
       # - BT_TRACKER_PROXY_REMOTE_DNS=true
