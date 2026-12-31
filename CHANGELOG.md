@@ -2,7 +2,9 @@
 
 历史条目中的配置和升级步骤仅适用于当时的版本。当前部署请看 [快速开始](README.md#快速开始)。
 
-## rust 分支（未发布）
+## 2026/12/31 开发版
+
+本次更新 `dev-webui`、`dev-aria2b`、`dev-webui-s6v3` 和 `dev-aria2b-s6v3`。稳定版标签保持不变。
 
 - 启动配置、事件 hook、文件整理和 Tracker 更新由 `aria2-helper` 执行。原四个 `.sh` 路径保留为可执行链接。自定义脚本迁移见[配置指南](docs/configuration.md#镜像与升级)。
 - 本地与 CI 使用 Rust 1.100.1。编译阶段使用 `rust:1.100.1-trixie`，运行镜像仍使用 Alpine，保留 s6-overlay v2/v3 和两种镜像变体。

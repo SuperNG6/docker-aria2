@@ -1,6 +1,6 @@
 # aria2-helper 模块设计
 
-重构以 `dev` 的 `d6f3465` 为基线。本文说明当前 `rust` 分支怎样从一次用户操作走到文件落盘。配置、镜像和发布细节见[开发 Spec](DEVELOPMENT_SPEC.md)，已确认的产品取舍见 [PRD §4](PRD.md#4-边界与已接受的取舍)。
+重构以 `dev` 的 `d6f3465` 为基线。本文说明 `aria2-helper` 怎样从一次用户操作走到文件落盘。配置、镜像和发布细节见[开发 Spec](DEVELOPMENT_SPEC.md)，已确认的产品取舍见 [PRD §4](PRD.md#4-边界与已接受的取舍)。
 
 ## 1. 进程和入口
 

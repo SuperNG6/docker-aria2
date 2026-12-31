@@ -2,7 +2,7 @@
 
 [返回快速开始](../README.md#快速开始) · [镜像与升级](#镜像与升级) · [环境变量](#环境变量) · [文件整理与回收站](#文件整理与回收站) · [下载核心](#下载核心) · [Tracker 代理](#tracker-代理) · [群晖权限](#群晖权限)
 
-本文按 `rust` 分支说明。仓库发布标签来自 `dev` 和 `master`，可能尚未包含这里的重构。下文的容器路径 `/config` 和 `/downloads` 分别对应快速开始中的 `./config` 和 `./downloads`。
+本文介绍 `dev` 开发版。稳定版从 `master` 发布，功能与默认值可能不同。下文的容器路径 `/config` 和 `/downloads` 分别对应快速开始中的 `./config` 和 `./downloads`。
 
 ## 镜像与升级
 
@@ -42,7 +42,7 @@ docker compose logs aria2
 
 ### aria2b
 
-本分支的 `a2b` 镜像使用 [Rust 版 aria2b](https://github.com/SuperNG6/aria2b/tree/rust)，通过 RPC 识别 BT 客户端，用 iptables 和 ipset 封禁符合规则的 Peer。升级后可执行 `docker exec aria2 aria2b --version` 核对版本。镜像不再安装 Node.js，依赖 `node` 的自定义脚本需自行提供运行环境。
+`dev-aria2b` 和 `dev-aria2b-s6v3` 使用 [Rust 版 aria2b](https://github.com/SuperNG6/aria2b/tree/rust)，通过 RPC 识别 BT 客户端，用 iptables 和 ipset 封禁符合规则的 Peer。升级后可执行 `docker exec aria2 aria2b --version` 核对版本。开发版不再安装 Node.js，依赖 `node` 的自定义脚本需自行提供运行环境。
 
 使用 `dev-aria2b` 或 `a2b-latest` 时，为服务添加 `cap_add: [NET_ADMIN]`，并在现有 `volumes` 中追加 `/lib/modules:/lib/modules:ro`。原有的 `ab-` 参数继续写在 `/config/aria2.conf`。
 
@@ -168,7 +168,7 @@ environment:
 
 ## 本地构建
 
-要试用 `rust` 分支，请在该分支的仓库根目录使用支持 BuildKit 的 Docker。编译工具链随构建镜像提供，宿主无需另装 Rust。可指定独立的镜像名，避免替换本机已有的发布标签。
+请在仓库根目录使用支持 BuildKit 的 Docker。编译工具链随构建镜像提供，宿主无需另装 Rust。可指定独立的镜像名，避免替换本机已有的发布标签。
 
 ```bash
 IMAGE=local/aria2 ./build.sh standard

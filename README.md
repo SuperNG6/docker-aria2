@@ -2,7 +2,7 @@
 
 [快速开始](#快速开始) · [配置指南](docs/configuration.md) · [更新记录](CHANGELOG.md) · [Docker Hub](https://hub.docker.com/r/superng6/aria2) · [教程](https://superng6.github.io/docker-aria2/) · [项目博客](https://sleele.com/2019/09/27/docker-aria2的最佳实践/)
 
-> **当前是 `rust` 分支。** 这个分支使用 Rust 程序 `aria2-helper` 管理启动、配置和下载事件。CI 只做验证。下方快速开始使用已发布的镜像，想运行本分支代码请看[本地构建](docs/configuration.md#本地构建)。从旧版迁移前请看[镜像与升级](docs/configuration.md#镜像与升级)。
+> **开发版升级提示**　`dev-webui` 和 `dev-aria2b` 及其 `-s6v3` 版本使用 Rust 程序 `aria2-helper` 管理启动、配置和下载事件。`dev-aria2b` 已改用 Rust 版 aria2b，默认关闭定时重启。旧 Compose 中的 `CRA2B=2h` 仍然生效。升级前请查看[配置与自定义脚本迁移说明](docs/configuration.md#镜像与升级)。
 
 ## 为什么要做这个镜像？
 
@@ -22,7 +22,7 @@
 
 内置的 [AriaNg 增强版](https://github.com/SuperNG6/AriaNg) 可以直接在任务列表里展开目录树，看每个文件的大小和进度。新建种子或磁力任务时，按大小就能筛掉一批不想下的小文件。
 
-本分支与开发版使用的 [Aria2 下载核心](https://github.com/SuperNG6/aria2) 还解决了一个麻烦。下载到一半才发现多选了几集，取消勾选后，默认会立即清理本次运行中新建且没下完的文件。已经下完的、原来就在硬盘上的文件都会保留。
+开发版使用的 [Aria2 下载核心](https://github.com/SuperNG6/aria2) 还解决了一个麻烦。下载到一半才发现多选了几集，取消勾选后，默认会立即清理本次运行中新建且没下完的文件。已经下完的、原来就在硬盘上的文件都会保留。
 
 ### 下载中，管好 BT 连接
 

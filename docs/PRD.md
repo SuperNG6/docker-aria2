@@ -1,6 +1,6 @@
 # docker-aria2 产品需求文档（现状）
 
-> 本文描述 `rust` 分支的行为。已发布镜像可能来自不同分支。实现细节与修改约束见 [开发 Spec](DEVELOPMENT_SPEC.md)，部署参数见[配置指南](configuration.md#环境变量)。
+> 本文描述 `dev` 开发版的行为。稳定版可能有所不同。实现细节与修改约束见 [开发 Spec](DEVELOPMENT_SPEC.md)，部署参数见[配置指南](configuration.md#环境变量)。
 
 ## 1. 产品定位与使用场景
 
