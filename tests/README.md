@@ -23,9 +23,11 @@ bash tests/run.sh local/aria2:a2b-latest a2b --list
 - [run.sh](run.sh) 运行全部场景或 `lib:*` 时，从 Docker 的 `contracts` 阶段导出测试程序。单独运行 `http` 等生命周期场景不构建该阶段。运行前请核对 [AGENTS.md 的授权范围](../AGENTS.md#开发与验证)。
 - [Rust CI](../.github/workflows/Rust.yml) 对 `rust` 分支推送运行两种 s6 和两个变体。amd64 运行全部场景，ARM64 与 ARMv7 使用 QEMU 运行 `http`。另一个 [dev 发布流程](../.github/workflows/Build%20Image.yml) 在 ARM 上做服务连通、版本和摘要检查，amd64 还要通过完整回归。
 
-### ARM 上的 aria2b 验证
+### Rust 版 aria2b 验证
 
-用户态 QEMU 下，`ipset` 可能因 `NETLINK_NETFILTER` 不受支持而报告 `Cannot open session to kernel`，即使同一宿主上的 amd64 容器能正常初始化。此时 aria2b 会保持进程运行并暂停扫描。RPC、WebUI 和 HTTP 下载通过只能确认下载服务正常。
+三种架构都检查 `aria2b --version` 与镜像版本戳一致、许可文件存在且不再安装 Node.js。amd64 发布检查临时启用 `DEV=1`，等待扫描日志出现 `RPC连续异常=0`。单独看到“aria2b 已启动”只能确认防火墙初始化完成。
+
+用户态 QEMU 下，`ipset` 可能因 `NETLINK_NETFILTER` 不受支持而报告 `Cannot open session to kernel`，即使同一宿主上的 amd64 容器能正常初始化。此时 aria2b 暂停扫描并自动重试。RPC、WebUI 和 HTTP 下载通过只能确认下载服务正常。
 
 验证 ARM 封禁功能时，使用支持 ipset 和 xt_set 的原生 ARM 内核或完整系统仿真。在隔离的 a2b 测试环境中检查 aria2b 已启动扫描、`ipset list bt_blacklist` 能列出集合，并确认 iptables 的 INPUT 规则引用该集合。只查看进程或定时任务无法确认防火墙已就绪。
 
@@ -100,7 +102,7 @@ bash tests/run.sh local/aria2:a2b-latest-s6v3 a2b
 | `ownership-root` / `ownership-custom` | `PUID/PGID` 为 0 或 1234 | aria2c 身份、配置与移动后文件所有者均为指定值 |
 | `hook-registration` | 用户自带 aria2.conf 缺 hook 行、hook 指向别处、末尾无换行，再重启 | 托管键补齐且唯一，用户注释保留，真实完成事件触发 hook |
 | `rpc-tls` | 使用不带值的 `rpc-secure` 后重启 | 明文 RPC 关闭，hook 经 HTTPS 回退仍完成移动 |
-| `a2b-restart`（仅 a2b） | root 执行 crontab 中的 aria2b 定时重启命令 | 间隔符合 `CRA2B`，aria2b 重启而 aria2c 不受影响 |
+| `a2b-restart`（仅 a2b） | root 执行 crontab 中的 aria2b 定时重启命令 | s6 直接监管唯一的 aria2b 进程，间隔符合 `CRA2B`，aria2b 重启而 aria2c 不受影响 |
 | `lib:filter-rules`、`lib:filter-guard`、`lib:filter-failure` | 临时目录和过滤规则 | 校验实际字节数、CRLF、重复规则、全删保护、预检失败和原文件保留 |
 | `lib:paths` | 等价路径及软链接 | 下载根与共享根受保护，源父目录的链接被拒绝 |
 | `lib:torrent` | `SMD=false`，卷中已有元数据种子 | 五种策略按预期处理，未知值按 `backup-rename` 处理，备份失败保留原种子 |

@@ -99,19 +99,43 @@ RUN apk add --no-cache darkhttpd \
     && mkdir -p /aria2/scripts \
     && for hook in start completed pause stop; do ln -s /usr/local/bin/aria2-helper "/aria2/scripts/$hook.sh" || exit 1; done
 
-# a2b 变体：装额外包 + 拉 aria2b 二进制；standard 直接删空服务目录
-RUN if [ "${VARIANT}" = "a2b" ]; then \
-        apk add --no-cache iptables iptables-legacy ipset nodejs && \
-        LATEST_URL=$(curl -fsSL -o /dev/null -w '%{url_effective}' \
-          https://github.com/SuperNG6/aria2b/releases/latest) && \
-        A2B_VER=${LATEST_URL##*/} && \
-        [ -n "${A2B_VER}" ] && \
-        curl -fsSL "https://github.com/SuperNG6/aria2b/releases/download/${A2B_VER}/aria2b" -o /usr/local/bin/aria2b && \
-        chmod a+x /usr/local/bin/aria2b && \
-        echo "${A2B_VER}" > /tmp/a2b.ver; \
-    else \
-        rm -rf /etc/services.d/aria2b; \
-    fi
+# Rust 版 aria2b 按目标平台分发静态程序，standard 不下载也不安装防火墙工具。
+ARG TARGETARCH
+ARG TARGETVARIANT
+RUN <<'SH'
+set -eu
+if [ "$VARIANT" != a2b ]; then
+    rm -rf /etc/services.d/aria2b
+    exit 0
+fi
+case "$TARGETARCH/${TARGETVARIANT:-}" in
+    amd64/)   arch=amd64 ;;
+    arm64/*)  arch=arm64 ;;
+    arm/v7)   arch=armv7 ;;
+    *) echo "aria2b 不支持目标平台 $TARGETARCH/${TARGETVARIANT:-}" >&2; exit 1 ;;
+esac
+apk add --no-cache iptables iptables-legacy ipset
+url=$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/SuperNG6/aria2b/releases/latest)
+tag=${url##*/}
+test -n "$tag"
+base="https://github.com/SuperNG6/aria2b/releases/download/$tag"
+binary="aria2b-linux-$arch"
+curl -fsSL -o /tmp/aria2b.sums "$base/SHA256SUMS"
+for file in "$binary" LICENSE licenses.tar.gz; do
+    curl -fsSL -o "/tmp/$file" "$base/$file"
+    awk -v file="$file" -v path="/tmp/$file" '$2 == file { print $1 "  " path }' /tmp/aria2b.sums > /tmp/aria2b.sha256
+    test -s /tmp/aria2b.sha256
+    sha256sum -c /tmp/aria2b.sha256
+done
+mv "/tmp/$binary" /usr/local/bin/aria2b
+chmod 755 /usr/local/bin/aria2b
+aria2b --version > /tmp/aria2b.version
+grep -Fq "aria2b $tag " /tmp/aria2b.version
+mkdir -p /usr/share/licenses/aria2b
+mv /tmp/LICENSE /tmp/licenses.tar.gz /usr/share/licenses/aria2b/
+echo "$tag" > /tmp/a2b.ver
+rm /tmp/aria2b.sums /tmp/aria2b.sha256 /tmp/aria2b.version
+SH
 
 # 版本戳 + 清理
 RUN { \

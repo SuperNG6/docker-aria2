@@ -21,9 +21,11 @@ Dockerfile 的全局构建参数 `S6_VERSION` 同时选择下载核心的 `build
 
 独立的 helper 阶段使用 `rust:1.100.1-trixie`，在构建机上用 rust-lld 和 musl 交叉编译，目标平台由 BuildKit 提供。运行镜像只从这个阶段复制静态程序到 `/usr/local/bin/aria2-helper`。测试专用的 `contract-build` 编译测试程序，在目标的 `debug` 目录树中查找可执行文件，由 `contracts` 阶段导出为 `/contracts`。
 
-builder 从最新 release 下载 SuperNG6/aria2 静态 aria2c 和 AriaNg AllInOne，使用基础镜像自带的 BusyBox unzip 提取 `index.html`。核心从同一发布标签下载目标压缩包与 SHA256SUMS，校验通过后检查即时清理、Tracker 代理及增强重试选项。镜像保留 `/aria2/core.version` 和 `/aria2/build-info.json`，CI 核对可执行文件摘要及 CA 证书。最终镜像只额外安装通用依赖 `darkhttpd`。测试工具和 Rust 编译器不复制进运行镜像。`VARIANT=a2b` 再增加 `iptables`、`iptables-legacy`、`ipset`、`nodejs` 和 aria2b；`standard` 删除 aria2b 服务目录。`A2B_DEFAULT` 与变体配套，供运行时默认开关使用。仓库的 compose 示例和 CI 为 a2b 提供 `NET_ADMIN`，并在可用时只读挂载 `/lib/modules`；a2b 启动脚本将 `/config/aria2.conf` 路径传给 aria2b。
+builder 从最新 release 下载 SuperNG6/aria2 静态 aria2c 和 AriaNg AllInOne，使用基础镜像自带的 BusyBox unzip 提取 `index.html`。核心从同一发布标签下载目标压缩包与 SHA256SUMS，校验通过后检查即时清理、Tracker 代理及增强重试选项。镜像保留 `/aria2/core.version` 和 `/aria2/build-info.json`，CI 核对可执行文件摘要及 CA 证书。最终镜像只额外安装通用依赖 `darkhttpd`。测试工具和 Rust 编译器不复制进运行镜像。
 
-builder 在目标架构环境运行，按 `uname -m` 选择资产：`x86_64 → amd64`、`aarch64 → arm64`、`armv7l → armv7`、`i386/i686 → i386`。仅前三种进入 CI 和发布矩阵。Dockerfile 另保留 i386 构建映射。未知架构构建失败。本地使用 `./build.sh [standard|a2b|all] [s6v2|s6v3|all]` 同时设置 `VARIANT` 与 `A2B_DEFAULT`。默认 `--no-cache`，使最新上游 release 在重建时重新下载。
+`VARIANT=a2b` 额外安装 `iptables`、`iptables-legacy` 和 `ipset`。按 `TARGETARCH`、`TARGETVARIANT` 从 SuperNG6/aria2b 最新发布下载 Rust 静态程序 `aria2b-linux-{amd64,arm64,armv7}`，其他平台构建失败。用同一标签的 `SHA256SUMS` 校验程序、`LICENSE` 和 `licenses.tar.gz`，许可文件放在 `/usr/share/licenses/aria2b/`。核对 `aria2b --version` 后将版本写入 `/aria2/build-date`。`standard` 不下载这些文件并删除 aria2b 服务目录。`A2B_DEFAULT` 与变体配套，供运行时默认开关使用。仓库的 Compose 示例和 CI 为 a2b 提供 `NET_ADMIN`，并在可用时只读挂载 `/lib/modules`。
+
+builder 在目标架构环境运行，按 `uname -m` 选择 aria2c 资产。映射为 `x86_64 → amd64`、`aarch64 → arm64`、`armv7l → armv7`、`i386/i686 → i386`。仅前三种进入 CI 和发布矩阵。i386 仅保留标准版构建映射。未知架构构建失败。本地使用 `./build.sh [standard|a2b|all] [s6v2|s6v3|all]` 同时设置 `VARIANT` 与 `A2B_DEFAULT`。默认 `--no-cache`，使最新上游 release 在重建时重新下载。
 
 ## 3. 启动顺序与服务监管
 
@@ -38,7 +40,9 @@ builder 在目标架构环境运行，按 `uname -m` 选择资产：`x86_64 → 
 services.d  由 s6 监管 aria2c、webui、aria2b
 ```
 
-[`services.d/aria2/run`](../root/etc/services.d/aria2/run) 用 `s6-setuidgid abc` 启动 aria2c，传入配置文件、磁盘缓存、静默开关和非空 RPC secret。[`webui/run`](../root/etc/services.d/webui/run) 以前台 darkhttpd 服务 `/www`，访问日志写 `/dev/null`；[`aria2b/run`](../root/etc/services.d/aria2b/run) 按最后一项 `rpc-secure` 选择 HTTP/HTTPS（`true`、省略值或空值均启用 HTTPS），最多探测本地 RPC 30 次，然后传入配置路径、RPC URL 和 secret；探测超时也会尝试启动。可选服务关闭时执行 `s6-svc -d .`，避免退出后重启循环。这些入口只负责将环境交给 Rust 程序。Rust 用 exec 交接服务进程。四个事件入口由镜像构建时创建的符号链接提供，继承 aria2c 的运行身份和环境。
+[`services.d/aria2/run`](../root/etc/services.d/aria2/run) 用 `s6-setuidgid abc` 启动 aria2c，传入配置文件、磁盘缓存、静默开关和非空 RPC secret。[`webui/run`](../root/etc/services.d/webui/run) 以前台 darkhttpd 服务 `/www`，访问日志写 `/dev/null`。可选服务关闭时执行 `s6-svc -d .`，避免退出后重启循环。这些入口只负责将环境交给 Rust 程序。Rust 用 exec 交接服务进程。四个事件入口由镜像构建时创建的符号链接提供，继承 aria2c 的运行身份和环境。
+
+[`aria2b/run`](../root/etc/services.d/aria2b/run) 通过 helper 传入 `-c /config/aria2.conf` 和 `-u` 本地 RPC 地址。helper 结合 `PORT` 与最后一项 `rpc-secure` 选择地址，兼容 `true`、省略值或空值启用 HTTPS。启动时从子进程环境移除 `SECRET`，只有非空密钥才通过 `ARIA2B_RPC_SECRET` 传递，否则由 aria2b 读取文件密钥。aria2b 自行重试 RPC 并检查防火墙，s6 负责进程退出后的重启。
 
 ## 4. 配置与数据契约
 
@@ -123,7 +127,7 @@ services.d  由 s6 监管 aria2c、webui、aria2b
 | 回收站移动因目标不可写等原因真正失败时转永久删除 | 接受的退路，由 `recycle-failure` 场景固定。重名不属于失败，见 §5。 |
 | 完成后移动用 `mv -f`，同名文件会被覆盖；过滤只在移动流程中执行；`remove-repeat-task=true` 遇历史同名目录可能误判；`move-paused-task=true` 可能破坏原路径续传 | 已在 PRD §4 和模块设计中说明，均可用开关规避。 |
 | 经 RPC 上传的种子以 `<sha1>.torrent` 留在下载目录，不被种子策略处理 | aria2 以整个种子文件的 SHA-1 命名，无法由 infoHash 推算；`setting.conf` 注释已说明。 |
-| 三者构建时取最新 release，aria2c 校验 SHA-256，AriaNg 和 aria2b 未校验；基础镜像不固定 digest | 有意跟随上游最新版，见 §2。 |
+| 三者构建时取最新 release，aria2c 和 aria2b 校验 SHA-256，AriaNg 未校验，基础镜像不固定 digest | 有意跟随上游最新版，见 §2。 |
 
 ### 8.2 评估后认定无实际影响
 

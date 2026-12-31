@@ -272,7 +272,7 @@ jobs:
           )
 
           if [ "${A2B_ENABLED}" = "true" ]; then
-            docker_args+=(--cap-add NET_ADMIN)
+            docker_args+=(--cap-add NET_ADMIN -e DEV=1)
             if [ -d /lib/modules ]; then
               docker_args+=(-v /lib/modules:/lib/modules:ro)
             fi
@@ -297,9 +297,8 @@ jobs:
           # 错误响应体里也可能含 "version" 字样（与 src/tracker.rs 的 JSON 契约一致）
           #
           # a2b 连通判定分平台：
-          #   amd64：断言 aria2b 就绪日志。旧版输出 "aria2b 已启动"，v2.2.0 输出
-          #          "[aria2b] ... started!"；两者都只在 RPC 探测和 iptables/ipset
-          #          初始化全部成功后才输出，比"进程存在"严格
+          #   amd64：Rust 版在防火墙初始化后就会输出“已启动”。
+          #          用 DEV=1 的扫描结果确认它还成功连接了 aria2c 并通过鉴权。
           #   arm64/arm-v7：即使宿主支持 ipset，用户态 QEMU 也可能不支持
           #          NETLINK_NETFILTER。ARM 检查 RPC、WebUI 和重启计划，
           #          aria2b 的防火墙初始化由原生 amd64 作业验证。
@@ -326,12 +325,12 @@ jobs:
               fi
               if [ "${REQUIRE_A2B_READY}" = "1" ]; then
                 if docker logs "${CONTAINER_NAME}" 2>&1 \
-                  | grep -E 'aria2b 已启动|\[aria2b\].*started!' >/dev/null; then
+                  | grep -E '^\[aria2b\] 扫描耗时=.* RPC连续异常=0$' >/dev/null; then
                   A2B_READY=1
                   echo "Smoke test passed (aria2c RPC + WebUI + aria2b 已就绪)"
                   exit 0
                 fi
-                # aria2b 可能还在 initial() 探测中，继续轮询
+                # aria2b 可能正在等待下一次 RPC 重试。
                 sleep 2
                 continue
               fi
@@ -347,7 +346,7 @@ jobs:
 
           echo "=== Smoke test FAILED ==="
           if [ "${REQUIRE_A2B_READY}" = "1" ] && [ "${A2B_READY}" = "0" ]; then
-            echo "a2b 变体（amd64）：未找到 aria2b 就绪日志（aria2b 未成功连上 aria2c 或进入 runIdleMode）"
+            echo "a2b 变体（amd64）：未检测到成功的 aria2b 扫描，请检查防火墙初始化和 RPC 鉴权"
           fi
           echo "=== docker ps -a ==="
           docker ps -a

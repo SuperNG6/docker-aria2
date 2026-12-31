@@ -4,8 +4,6 @@ use std::{
     os::unix::process::CommandExt,
     path::Path,
     process::{Command, Stdio},
-    thread::sleep,
-    time::Duration,
 };
 
 pub const CONF: &str = "/config/aria2.conf";
@@ -194,6 +192,21 @@ pub fn permissions() -> io::Result<()> {
     checked(Command::new("chown").args(["-R", "abc:abc", "/config", "/www", "/downloads"]))
 }
 
+fn aria2b_command(text: &str, secret: &str) -> Command {
+    let mut cmd = Command::new("aria2b");
+    // v3.0.0 不识别 rpc-secure 的省略值写法，仍由 helper 指定本地 RPC 地址。
+    cmd.args(["-c", CONF, "-u", &rpc::address(secure(text))]);
+    // 密钥不进入命令行。SECRET 为空时让 aria2b 和 aria2c 一起读取配置文件。
+    cmd.env_remove("SECRET").env_remove("ARIA2B_RPC_SECRET");
+    if !secret.is_empty() {
+        cmd.env("ARIA2B_RPC_SECRET", secret);
+    }
+    if var("A2B_DISABLE_LOG", "false") == "true" {
+        cmd.stdout(Stdio::null()).stderr(Stdio::null());
+    }
+    cmd
+}
+
 /// exec 保留 s6 直接监管的服务 PID，关闭可选服务时让 s6 保持 down。
 pub fn service(name: &str) -> io::Result<()> {
     let secret = var("SECRET", "");
@@ -236,27 +249,8 @@ pub fn service(name: &str) -> io::Result<()> {
         }
         "aria2b" if var("A2B", "false") == "true" => {
             let text = fs::read_to_string(CONF)?;
-            let url = rpc::address(secure(&text));
-            let secret = rpc_secret(&secret, &text);
-            log!(INFO, "Aria2B", "服务已启用，等待 Aria2 RPC 就绪");
-            let ready = (0..30).any(|_| {
-                if rpc::ready(&url, secret) {
-                    return true;
-                }
-                sleep(Duration::from_secs(1));
-                false
-            });
-            if ready {
-                log!(INFO, "Aria2B", "✓ Aria2 RPC 已就绪");
-            } else {
-                log!(WARNING, "Aria2B", "未确认 RPC 就绪，继续启动 Aria2B");
-            }
-            let mut cmd = Command::new("aria2b");
-            cmd.args(["-c", CONF, "-u", &url, "-s", secret]);
-            if var("A2B_DISABLE_LOG", "false") == "true" {
-                cmd.stdout(Stdio::null()).stderr(Stdio::null());
-            }
-            cmd
+            log!(INFO, "Aria2B", "正在启动 aria2b，RPC 未就绪时将自动重试");
+            aria2b_command(&text, &secret)
         }
         "webui" | "aria2b" => {
             let service = if name == "webui" { "WebUI" } else { "Aria2B" };
@@ -311,4 +305,20 @@ fn rpc_secret_follows_aria2_overrides() {
     assert_eq!(rpc_secret("", conf), "a=b#c");
     assert_eq!(rpc_secret("override", conf), "override");
     assert_eq!(rpc_secret("", "#rpc-secret=ignored"), "");
+}
+
+#[test]
+fn aria2b_keeps_secrets_out_of_arguments() {
+    use std::ffi::OsStr;
+
+    for secret in ["--flush", "00=a#b", ""] {
+        let cmd = aria2b_command("rpc-secret=stored\r\nrpc-secure\r\n", secret);
+        assert!(cmd.get_args().eq(["-c", CONF, "-u", &rpc::address(true)]));
+        let expected = (!secret.is_empty()).then_some(OsStr::new(secret));
+        assert!(cmd.get_envs().any(|(k, v)| k == "SECRET" && v.is_none()));
+        assert!(
+            cmd.get_envs()
+                .any(|(k, v)| k == "ARIA2B_RPC_SECRET" && v == expected)
+        );
+    }
 }

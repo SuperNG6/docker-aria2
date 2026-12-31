@@ -42,9 +42,11 @@ docker compose logs aria2
 
 ### aria2b
 
-[aria2b](https://github.com/SuperNG6/aria2b) 通过 RPC 识别 BT 客户端，用 iptables 和 ipset 封禁符合规则的 Peer。使用 `dev-aria2b` 或 `a2b-latest`，为服务添加 `cap_add: [NET_ADMIN]`，并在现有 `volumes` 中追加 `/lib/modules:/lib/modules:ro`。扫描间隔和封禁时长等 `ab-` 参数写入 `/config/aria2.conf`。
+本分支的 `a2b` 镜像使用 [Rust 版 aria2b](https://github.com/SuperNG6/aria2b/tree/rust)，通过 RPC 识别 BT 客户端，用 iptables 和 ipset 封禁符合规则的 Peer。升级后可执行 `docker exec aria2 aria2b --version` 核对版本。镜像不再安装 Node.js，依赖 `node` 的自定义脚本需自行提供运行环境。
 
-仓库的 [docker-compose.yml](../docker-compose.yml) 是开发版 aria2b（`dev-aria2b`）的 **host 网络**示例。它直接使用主机端口，部署前请更换公开密钥、核对目录权限，并限制对管理端口的访问。
+使用 `dev-aria2b` 或 `a2b-latest` 时，为服务添加 `cap_add: [NET_ADMIN]`，并在现有 `volumes` 中追加 `/lib/modules:/lib/modules:ro`。原有的 `ab-` 参数继续写在 `/config/aria2.conf`。新版会在 RPC 或防火墙暂时不可用时自动重试。默认仍每两小时重启 aria2b，设置 `CRA2B=false` 可关闭定时重启。
+
+仓库的 [docker-compose.yml](../docker-compose.yml) 是开发版 aria2b（`dev-aria2b`）的 **host 网络**示例。它直接使用主机端口，封禁规则也会作用于主机的 INPUT 链。部署前请更换公开密钥、核对目录权限，并限制对管理端口的访问。
 
 ### Docker CLI
 

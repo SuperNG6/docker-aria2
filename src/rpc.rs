@@ -28,7 +28,7 @@ fn decode(data: &[u8]) -> io::Result<Value> {
     }
     Ok(reply["result"].take())
 }
-fn request(url: &str, body: &[u8], limit: &str) -> io::Result<Value> {
+fn request(url: &str, body: &[u8]) -> io::Result<Value> {
     let mut cmd = Command::new("curl");
     if url.starts_with("https:") {
         cmd.arg("-k");
@@ -41,7 +41,7 @@ fn request(url: &str, body: &[u8], limit: &str) -> io::Result<Value> {
             "--connect-timeout",
             "5",
             "--max-time",
-            limit,
+            "15",
             "-H",
             "Content-Type: application/json",
             "--data-binary",
@@ -71,11 +71,7 @@ pub fn call(method: &str, params: &[Value]) -> io::Result<Value> {
         String::new()
     };
     let body = serde_json::to_vec(&payload(method, params, init::rpc_secret(&secret, &text)))?;
-    request(&address(false), &body, "15").or_else(|_| request(&address(true), &body, "15"))
-}
-pub fn ready(url: &str, secret: &str) -> bool {
-    let body = payload("aria2.getVersion", &[], secret).to_string();
-    request(url, body.as_bytes(), "1").is_ok()
+    request(&address(false), &body).or_else(|_| request(&address(true), &body))
 }
 pub fn status(gid: &str) -> io::Result<Value> {
     let reply = call(

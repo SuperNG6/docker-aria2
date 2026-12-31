@@ -30,6 +30,7 @@ a2b_restart() {
     command=${command%%#*}
     eventually 30 'aria2b 稳定运行' service_stable
     before=$(service_pid)
+    equal "${before}" "$(pgrep -x aria2b)" 's6 直接监管唯一的 aria2b 进程'
     aria2c_pid=$(pgrep -x aria2c)
     # 与 crond 一样交给 sh 执行这条命令。
     assert '执行定时重启命令' sh -c "${command}"

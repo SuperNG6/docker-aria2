@@ -49,8 +49,21 @@ jobs:
           if [ "$VARIANT" = a2b ]; then a2b=true; fi
           docker build --platform "$TEST_PLATFORM" --build-arg "S6_VERSION=${{ matrix.s6 }}" \
             --build-arg "VARIANT=$VARIANT" --build-arg "A2B_DEFAULT=$a2b" -t aria2:test .
-          docker run --platform "$TEST_PLATFORM" --rm --entrypoint /bin/sh aria2:test -ec \
-            '! apk info -e jq && ! apk info -e findutils && test -x /aria2/scripts/completed.sh'
+          docker run --platform "$TEST_PLATFORM" --rm -e VARIANT --entrypoint /bin/sh aria2:test -ec '
+            if apk info -e jq || apk info -e findutils; then exit 1; fi
+            test -x /aria2/scripts/completed.sh
+            if [ "$VARIANT" = a2b ]; then
+              if command -v node; then exit 1; fi
+              tag=$(sed -n "s/^docker-aria2b-//p" /aria2/build-date)
+              test -n "$tag"
+              aria2b --version | grep -F "aria2b $tag "
+              test -s /usr/share/licenses/aria2b/LICENSE
+              test -s /usr/share/licenses/aria2b/licenses.tar.gz
+            else
+              test ! -e /usr/local/bin/aria2b
+              test ! -e /etc/services.d/aria2b
+            fi
+          '
       - name: amd64 完整回归，ARM 真实 HTTP 下载与移动
         run: |
           scenario=http

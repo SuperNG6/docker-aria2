@@ -25,6 +25,7 @@ services:
       - SMD=true
       - A2B=true
       - A2B_DISABLE_LOG=false
+      # Rust 版 aria2b 会自动重试 RPC。设为 false 可关闭定时重启。
       - CRA2B=2h
     volumes:
       - $PWD/config:/config
