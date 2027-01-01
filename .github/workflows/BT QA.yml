@@ -15,7 +15,7 @@ concurrency:
 env:
   CORE_SHA: a6fafe1bc02169992f70a43e2eea61cef821d53f
   UI_SHA: 9d7005fc6545d5bd8d660ffea242055386195c22
-  QA_TAG: qa-20270101 # 仅用于模拟本地制品命名；不是 GitHub Release。
+  QA_TAG: v0.0.0-qa-20270101 # 仅用于模拟本地制品命名；不是 GitHub Release。
 
 jobs:
   prepare:
