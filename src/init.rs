@@ -55,6 +55,12 @@ pub fn option<'a>(text: &'a str, key: &str) -> Option<&'a str> {
         (k.trim() == key).then(|| v.trim())
     })
 }
+/// 新旧卷均默认使用持久化历史。已经存在的配置键（包括显式空值）必须保留。
+pub fn history_default_arg(text: &str) -> Option<&'static str> {
+    option(text, "download-history-db")
+        .is_none()
+        .then_some("--download-history-db=/config/download-history.db")
+}
 /// 横幅和命令行只接收安全的阈值格式，数值范围交给 aria2c 校验。
 pub fn bt_min_file_size(value: &str) -> io::Result<&str> {
     if value == "0" {
@@ -240,6 +246,9 @@ pub fn service(name: &str) -> io::Result<()> {
                 .arg(format!("--quiet={}", var("QUIET", "true")));
             if !secret.is_empty() {
                 cmd.arg(format!("--rpc-secret={secret}"));
+            }
+            if let Some(arg) = history_default_arg(&fs::read_to_string(CONF)?) {
+                cmd.arg(arg);
             }
             if let Ok(value) = env::var("BT_MIN_FILE_SIZE") {
                 cmd.arg(format!("--bt-min-file-size={}", bt_min_file_size(&value)?));

@@ -419,3 +419,21 @@ fn a2b_scheme() {
         assert_eq!(rpc::address(init::secure(conf)), expected);
     }
 }
+
+#[test]
+fn history_default_preserves_explicit_config() {
+    use crate::init::history_default_arg;
+    assert_eq!(
+        history_default_arg("bt-min-file-size=0\n"),
+        Some("--download-history-db=/config/download-history.db")
+    );
+    assert_eq!(history_default_arg("download-history-db=\n"), None);
+    assert_eq!(
+        history_default_arg("download-history-db=/config/custom.db\n"),
+        None
+    );
+    assert_eq!(
+        history_default_arg("# download-history-db=\n"),
+        Some("--download-history-db=/config/download-history.db")
+    );
+}
