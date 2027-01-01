@@ -157,6 +157,15 @@ docker run -d --name aria2 --restart unless-stopped \
 - **关闭浏览器**。使用配套的新版 AriaNg 和核心时，等页面确认任务提交成功就可以关闭浏览器。aria2c 会继续处理本地种子、磁力链接和远程种子。选择「稍后下载」时，内容任务筛选后仍暂停。提交前关闭页面、取不到元数据或没有可用 Peer 时不能保证下载。
 - **版本要求**。新版 AriaNg 通过当前 RPC 的 `aria2.getVersion` 返回的 `enabledFeatures` 中是否有 `BitTorrent File Filter` 判断支持情况。也可运行 `docker exec aria2 aria2c --version` 检查该标识。`aria2.getGlobalOption` 中的 `bt-min-file-size` 只表示当前默认值。新界面连接缺少标识的旧核心时沿用浏览器流程，旧界面启用自动筛选时也仍需保持页面打开，直至筛选完成。旧镜像不会因设置环境变量而获得新能力。使用新镜像前请核对[发布依赖](DEVELOPMENT_SPEC.md#2-构建产物与依赖)。
 
+## 下载历史
+
+配套核心与 AriaNg 新增下载历史，默认使用配置卷中的 `/config/download-history.db`，无需额外服务或保持浏览器开启。旧配置缺少键时，Rust helper 仅添加本次启动参数，不修改原文件。可在 `/config/aria2.conf` 使用 `download-history-db=` 关闭，或指定其他可写路径；`download-history-max-results=10000` 默认保留最近一万条任务，0 禁用自动按数量淘汰。重启后生效。
+
+- 下载历史独立于当前任务及内存中的已停止列表；仍在做种的任务留在活动列表，任务结束时保存历史。
+- AriaNg 按日期分页显示真实历史与最终文件选择；删除历史不触碰下载内容、任务或控制文件。
+- 原保存目录不代表移动后的文件位置。历史数据库应随 /config 进行备份。若存储不可用，核心报告历史不可用，不改变下载结果。
+- 升级顺序：具有 SQLite 历史选项的核心、支持历史接口的 AriaNg，然后构建 Docker 镜像。降级到旧核心且使用自定义新配置时，应删除/注释这两个新配置键；不删除历史数据库。
+
 ## Tracker 代理
 
 代理环境变量只覆盖本次运行，不写回配置文件。

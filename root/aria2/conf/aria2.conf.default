@@ -97,6 +97,9 @@ input-file=/config/aria2.session
 save-session=/config/aria2.session
 # 定时保存会话, 0为退出时才保存, 需1.16.1以上版本, 默认:0
 save-session-interval=1
+# 下载历史独立 SQLite 数据库，留空关闭；0 不按条数自动淘汰。
+download-history-db=/config/download-history.db
+download-history-max-results=10000
 # 自动保存任务进度，0为退出时才保存，默认：60
 auto-save-interval=60
 # 强制保存会话, 即使任务已经完成, 默认:false
