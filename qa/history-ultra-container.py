@@ -21,7 +21,7 @@ import uuid
 from playwright.sync_api import sync_playwright
 
 
-def wait_for(predicate, seconds, label):
+def wait_for(predicate, seconds, label, pause=None):
     deadline = time.monotonic() + seconds
     last = None
     while time.monotonic() < deadline:
@@ -31,7 +31,10 @@ def wait_for(predicate, seconds, label):
                 return value
         except (OSError, KeyError) as exc:
             last = exc
-        time.sleep(0.25)
+        if pause:
+            pause()
+        else:
+            time.sleep(0.25)
     raise AssertionError(f"{label}: timeout ({last!r})")
 
 
@@ -143,8 +146,32 @@ def main():
             page.locator(".bt-file-filter-size").fill("1")
             page.locator("textarea[name=urls]").fill(magnet)
             page.screenshot(path=str(out/"container-new-task.png"))
+            # Playwright sync route handlers only progress while its event loop is
+            # pumped. Do not block it with time.sleep after a click.
+            submissions = []
+            def capture_response(response):
+                if response.url != rpc_url:
+                    return
+                try:
+                    request = response.request.post_data_json
+                    if isinstance(request, dict) and (request.get("method") == "aria2.addUri" or
+                            (request.get("method") == "system.multicall" and "aria2.addUri" in json.dumps(request.get("params", [])))):
+                        submissions.append({"response": response.json(), "status": response.status})
+                except Exception as exc:
+                    submissions.append({"capture_error": str(exc)})
+            page.on("response", capture_response)
             page.locator(form+" button[type=submit]").click()
-            parent = wait_for(lambda: next((x["gid"] for x in rpc("tellActive")), None), 20, "magnet accepted")
+            try:
+                parent = wait_for(lambda: next((x["gid"] for x in rpc("tellActive")), None),
+                                  30, "magnet accepted", pause=lambda: page.wait_for_timeout(250))
+            except AssertionError:
+                page.screenshot(path=str(out/"container-submit-failure.png"))
+                print("submit diagnostic", json.dumps(submissions), "active", rpc("tellActive"),
+                      "waiting", rpc("tellWaiting", 0, 10), "errors", errors, flush=True)
+                raise
+            wait_for(lambda: any(parent in json.dumps(x.get("response", {}).get("result"))
+                                 for x in submissions), 5, "browser RPC reply contains accepted magnet GID",
+                     pause=lambda: page.wait_for_timeout(100))
             options = rpc("getOption", parent)
             assert options.get("bt-min-file-size") not in ("0", None) and options.get("pause-metadata") == "false", options
             assert not errors, errors
