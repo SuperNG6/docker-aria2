@@ -23,7 +23,7 @@ Dockerfile 的全局构建参数 `S6_VERSION` 同时选择下载核心的 `build
 
 builder 从最新 release 下载 SuperNG6/aria2 静态 aria2c 和 AriaNg AllInOne，使用基础镜像自带的 BusyBox unzip 提取 `index.html`。核心从同一发布标签下载目标压缩包与 SHA256SUMS，校验通过后检查即时清理、Tracker 代理及增强重试选项。镜像保留 `/aria2/core.version` 和 `/aria2/build-info.json`，CI 核对可执行文件摘要及 CA 证书。最终镜像只额外安装通用依赖 `darkhttpd`。测试工具和 Rust 编译器不复制进运行镜像。
 
-**BT 小文件过滤的发布顺序**。先发布带有 `BitTorrent File Filter` 标识与 `--bt-min-file-size` 选项的 SuperNG6/aria2 Linux 静态包及校验文件，再发布支持该能力的 SuperNG6/AriaNg AllInOne。确认两个仓库的 `releases/latest` 均已指向相应版本，最后重新构建并验证 Docker 开发版。Dockerfile 检查核心 `--version` 的标识、`--help=#all` 的选项及 AllInOne 的 `index.html` 中的这两项。实际 RPC 能力由 `aria2.getVersion` 的 `enabledFeatures` 标识确认，`aria2.getGlobalOption` 用于读取默认阈值。构建不会读取本地其他仓库源码，现有镜像标签也不会随源码自动更新。
+**BT 小文件过滤的发布顺序**。三个项目的开发分支、接口和测试结果见 [联调交接记录](https://github.com/SuperNG6/aria2/blob/9a347b71ff403e948376b2f643dc34c8380fcd0b/doc/bt-file-filter-handoff.md)。先发布带有 `BitTorrent File Filter` 标识与 `--bt-min-file-size` 选项的 SuperNG6/aria2 Linux 静态包及校验文件，再发布支持该能力的 SuperNG6/AriaNg AllInOne。确认两个仓库的 `releases/latest` 均已指向相应版本，最后重新构建并验证 Docker 开发版。Dockerfile 检查核心 `--version` 的标识、`--help=#all` 的选项及 AllInOne 的 `index.html` 中的这两项。实际 RPC 能力由 `aria2.getVersion` 的 `enabledFeatures` 标识确认，`aria2.getGlobalOption` 用于读取默认阈值。构建不会读取本地其他仓库源码，现有镜像标签也不会随源码自动更新。
 
 `VARIANT=a2b` 额外安装 `iptables`、`iptables-legacy` 和 `ipset`。按 `TARGETARCH`、`TARGETVARIANT` 从 SuperNG6/aria2b 最新发布下载 Rust 静态程序 `aria2b-linux-{amd64,arm64,armv7}`，其他平台构建失败。用同一标签的 `SHA256SUMS` 校验程序、`LICENSE` 和 `licenses.tar.gz`，许可文件放在 `/usr/share/licenses/aria2b/`。核对 `aria2b --version` 后将版本写入 `/aria2/build-date`。`standard` 不下载这些文件并删除 aria2b 服务目录。`A2B_DEFAULT` 与变体配套，供运行时默认开关使用。仓库的 Compose 示例和 CI 为 a2b 提供 `NET_ADMIN`，并在可用时只读挂载 `/lib/modules`。
 
