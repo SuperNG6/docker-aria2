@@ -12,5 +12,6 @@ files+=(build.sh)
 for file in "${files[@]}"; do bash -n "${file}"; done
 shellcheck --severity=warning -x "${files[@]}"
 bash tests/self-test.sh
+python3 -B tests/dev_release_test.py
 git diff --check
 printf 'PASS: %s 个 Shell 文件逐个完成语法检查与 ShellCheck\n' "${#files[@]}"

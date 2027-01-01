@@ -15,12 +15,27 @@ jobs:
   release-guard:
     name: 检查开发版发布分支
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      created_at: ${{ steps.run-info.outputs.created_at }}
     steps:
       - name: 只允许从 dev 发布
         if: github.ref != 'refs/heads/dev'
         run: |
           echo '开发版镜像只能从 dev 分支发布。' >&2
           exit 1
+      - name: 获取本次运行的固定 UTC 创建时间
+        id: run-info
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          info=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID")
+          created=$(jq -er --arg sha "$GITHUB_SHA" --arg id "$GITHUB_RUN_ID" --arg num "$GITHUB_RUN_NUMBER" '
+            select(.head_sha == $sha and (.id|tostring) == $id and (.run_number|tostring) == $num and
+                   .head_branch == "dev" and .event == "workflow_dispatch") |
+            .created_at | strings | select(test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"))' <<< "$info")
+          printf 'created_at=%s\n' "$created" >> "$GITHUB_OUTPUT"
 
   build:
     runs-on: ubuntu-latest
@@ -95,6 +110,32 @@ jobs:
           path: /tmp/digests/*
           retention-days: 1
 
+  verify-builds:
+    name: 核对全部实测制品与上游版本
+    needs: [build, smoke-test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          path: /tmp/dev-smoke
+          pattern: smoke-meta-*
+          merge-multiple: true
+      - name: 核对 12 组版本、平台及制品身份
+        run: |
+          python3 .github/dev-release.py verify-smoke /tmp/dev-smoke > /tmp/verified-smoke.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: verified-smoke
+          path: /tmp/verified-smoke.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
+
   merge:
     name: 合并 manifest（${{ matrix.s6 }}·${{ matrix.variant }}）
     runs-on: ubuntu-latest
@@ -102,6 +143,7 @@ jobs:
       - release-guard
       - build
       - smoke-test
+      - verify-builds
     permissions:
       contents: read
       packages: write
@@ -120,14 +162,18 @@ jobs:
           - s6: s6v3
             tag_suffix: -s6v3
     env:
+      S6_VERSION: ${{ matrix.s6 }}
+      VARIANT: ${{ matrix.variant }}
       DEV_TAG: dev-${{ matrix.flavor }}${{ matrix.tag_suffix }}
     steps:
-      - name: 下载 ${{ matrix.variant }} digests
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: 下载经过验证的 smoke digest
         uses: actions/download-artifact@v8
         with:
-          path: /tmp/digests
-          pattern: digests-${{ matrix.s6 }}-${{ matrix.variant }}-*
-          merge-multiple: true
+          path: /tmp/dev-meta
+          name: verified-smoke
 
       - name: 设置 Docker Buildx
         uses: docker/setup-buildx-action@v4
@@ -146,12 +192,12 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: 合并 manifest 并推送（${{ matrix.variant }}）
-        working-directory: /tmp/digests
         run: |
+          digests=$(python3 .github/dev-release.py sources /tmp/dev-meta/verified-smoke.json "$S6_VERSION" "$VARIANT")
           refs=()
-          for digest in *; do
-            refs+=("${{ env.DOCKER_IMAGE }}@sha256:${digest}")
-          done
+          while IFS= read -r digest; do
+            refs+=("$DOCKER_IMAGE@$digest")
+          done <<< "$digests"
           if (( ${#refs[@]} != 3 )); then
             echo '每组 manifest 必须包含三个架构的 digest' >&2
             exit 1
@@ -161,10 +207,20 @@ jobs:
             -t "${{ env.GHCR_IMAGE }}:${DEV_TAG}" \
             "${refs[@]}"
 
-      - name: 检查镜像（${{ matrix.variant }}）
+      - name: 检查两个 registry 实际索引并记录 digest
         run: |
-          docker buildx imagetools inspect "${{ env.DOCKER_IMAGE }}:${DEV_TAG}"
-          docker buildx imagetools inspect "${{ env.GHCR_IMAGE }}:${DEV_TAG}"
+          docker buildx imagetools inspect "$DOCKER_IMAGE:$DEV_TAG" --format '{{json .Manifest}}' > /tmp/dev-hub.json
+          docker buildx imagetools inspect "$GHCR_IMAGE:$DEV_TAG" --format '{{json .Manifest}}' > /tmp/dev-ghcr.json
+          python3 .github/dev-release.py manifest /tmp/dev-meta/verified-smoke.json "$S6_VERSION" "$VARIANT" \
+            /tmp/dev-hub.json /tmp/dev-ghcr.json > "/tmp/merge-$S6_VERSION-$VARIANT.json"
+          jq .registries "/tmp/merge-$S6_VERSION-$VARIANT.json"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: merge-meta-${{ matrix.s6 }}-${{ matrix.variant }}
+          path: /tmp/merge-${{ matrix.s6 }}-${{ matrix.variant }}.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
 
   smoke-test:
     name: 运行检查（${{ matrix.s6 }}·${{ matrix.variant }}·${{ matrix.platform }}）
@@ -465,6 +521,22 @@ jobs:
           TEST_ARTIFACTS: ${{ runner.temp }}/behavior-tests
         run: bash tests/run.sh "${IMAGE}" "${VARIANT}"
 
+      - name: 记录本次通过 smoke 的实际版本与镜像 digest
+        env:
+          IMAGE: ${{ steps.pull.outputs.image }}
+          S6_VERSION: ${{ matrix.s6 }}
+          VARIANT: ${{ matrix.variant }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          python3 .github/dev-release.py smoke > "/tmp/smoke-$S6_VERSION-$VARIANT-$PLATFORM_PAIR.json"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: smoke-meta-${{ matrix.s6 }}-${{ matrix.variant }}-${{ env.PLATFORM_PAIR }}
+          path: /tmp/smoke-${{ matrix.s6 }}-${{ matrix.variant }}-${{ env.PLATFORM_PAIR }}.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
+
       - name: 上传行为测试诊断
         if: failure() && matrix.platform == 'linux/amd64'
         uses: actions/upload-artifact@v7
@@ -498,3 +570,29 @@ jobs:
             "${{ env.SMOKE_NAME }}-config" \
             "${{ env.SMOKE_NAME }}-downloads" \
             || true
+
+  prerelease:
+    name: 创建 GitHub 开发预发布
+    needs: [release-guard, build, smoke-test, verify-builds, merge]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          path: /tmp/dev-meta
+          name: verified-smoke
+      - uses: actions/download-artifact@v8
+        with:
+          path: /tmp/dev-merge-meta
+          pattern: merge-meta-*
+          merge-multiple: true
+      - name: 按本次源码和已验证制品创建预发布（不修改既有 Release）
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_CREATED_AT: ${{ needs.release-guard.outputs.created_at }}
+        run: |
+          python3 .github/dev-release.py publish /tmp/dev-meta/verified-smoke.json /tmp/dev-merge-meta "$RUN_CREATED_AT"

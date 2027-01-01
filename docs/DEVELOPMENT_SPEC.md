@@ -107,10 +107,14 @@ services.d  由 s6 监管 aria2c、webui、aria2b
 | 工作流 | 触发与覆盖 |
 | --- | --- |
 | [Rust](../.github/workflows/Rust.yml) | PR 及指定分支的推送运行格式、Clippy、宿主测试和三平台 `helper` 构建。仅推送到 `rust` 时运行 12 组容器验证。amd64 跑完整场景，ARM64、ARMv7 各跑 `http`，验证下载和移动。此流程不发布镜像。 |
-| [Shell Lint](../.github/workflows/Shell%20Lint.yml) | 相关文件变更时运行 `tests/lint.sh` 和 actionlint。前者执行 Bash 语法检查、ShellCheck、测试工具自检和 `git diff --check`。 |
-| [Build Image](../.github/workflows/Build%20Image.yml) | 仅从 `dev` 手动发布开发版。先按 digest 推送到 Docker Hub 和 GHCR，再按 digest 拉取并检查版本、核心摘要、RPC 与 WebUI。amd64 另验 s6 监管、a2b 就绪及完整行为。全部通过后按 s6 版本与变体合并 manifest，发布[四组开发版标签](configuration.md#镜像与升级)。 |
+| [Shell Lint](../.github/workflows/Shell%20Lint.yml) | 相关文件变更时运行 `tests/lint.sh` 和 actionlint。前者执行 Bash 语法检查、ShellCheck、测试工具自检、预发布离线夹具与 `git diff --check`。 |
+| [Build Image](../.github/workflows/Build%20Image.yml) | 仅从 `dev` 手动发布开发版。先按 digest 推送到 Docker Hub 和 GHCR，再按 digest 拉取并检查版本、核心摘要、RPC 与 WebUI。amd64 另验 s6 监管、a2b 就绪及完整行为。全部通过后按 s6 版本与变体合并 manifest，发布[四组开发版标签](configuration.md#镜像与升级)。12 组 smoke 先核对实际核心/UI/aria2b 版本及内容一致性；四组 manifest 合并后还需核对两个 registry 的三平台 digest。全部通过才创建 GitHub 预发布。 |
 
 12 组来自 `s6v2` / `s6v3`、`standard` / `a2b`、`linux/amd64` / `linux/arm64` / `linux/arm/v7` 的组合。ARM 作业通过 QEMU 执行。
+
+开发版 GitHub 预发布标签为 `dev-YYYYMMDD-r运行号`，日期取该次 Actions 运行创建的 UTC 日期，tag 指向该次构建源码提交，不标记为 Latest。发布说明记录真实上游版本、源码、运行链接和两仓可按摘要拉取的镜像引用；浮动 dev 标签不改名，稳定标签不参与。上游仍分别获取 latest，非锁定构建；检测到不同矩阵上游版或内容不一致则停止合并。两仓推送不是原子事务，部分合并已完成但其他组失败时不生成预发布。
+
+同一运行重复执行须匹配现有 tag 及记录的制品摘要，不移动 tag、不覆盖 Release；发布失败但已创建的同 SHA tag 可供重试。镜像摘要可能随 registry 保留策略失效，不能承诺永久回退。历史比较仅在最近 100 条 Release 中选择可核实且属于当前提交祖先的较早 dev 预发布，不对旧正式版作错误比较。旧工作流已经启动的运行不会自动补上这个 Job。
 
 ## 8. 已评估的边界（审查时不要重复报告）
 
