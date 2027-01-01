@@ -24,6 +24,7 @@ cat > "${TEMP}/docker" <<'MOCK'
 echo "$*" >> "$BUILD_LOG"
 MOCK
 chmod +x "${TEMP}/docker"
+export RELEASE_LOCK='fixture-lock'
 export PATH="${TEMP}:${PATH}" BUILD_LOG="${TEMP}/build.log" IMAGE=local/aria2 NO_CACHE=false
 unset S6_VERSION
 check_build() {
@@ -32,16 +33,16 @@ check_build() {
     diff -u - "${BUILD_LOG}"
 }
 check_build <<'EXPECTED'
-build --force-rm --build-arg S6_VERSION=s6v2 --build-arg VARIANT=standard --build-arg A2B_DEFAULT=false --tag local/aria2:latest .
+build --force-rm --build-arg RELEASE_LOCK_B64=Zml4dHVyZS1sb2Nr --build-arg S6_VERSION=s6v2 --build-arg VARIANT=standard --build-arg A2B_DEFAULT=false --tag local/aria2:latest .
 EXPECTED
 check_build all all <<'EXPECTED'
-build --force-rm --build-arg S6_VERSION=s6v2 --build-arg VARIANT=standard --build-arg A2B_DEFAULT=false --tag local/aria2:latest .
-build --force-rm --build-arg S6_VERSION=s6v2 --build-arg VARIANT=a2b --build-arg A2B_DEFAULT=true --tag local/aria2:a2b-latest .
-build --force-rm --build-arg S6_VERSION=s6v3 --build-arg VARIANT=standard --build-arg A2B_DEFAULT=false --tag local/aria2:latest-s6v3 .
-build --force-rm --build-arg S6_VERSION=s6v3 --build-arg VARIANT=a2b --build-arg A2B_DEFAULT=true --tag local/aria2:a2b-latest-s6v3 .
+build --force-rm --build-arg RELEASE_LOCK_B64=Zml4dHVyZS1sb2Nr --build-arg S6_VERSION=s6v2 --build-arg VARIANT=standard --build-arg A2B_DEFAULT=false --tag local/aria2:latest .
+build --force-rm --build-arg RELEASE_LOCK_B64=Zml4dHVyZS1sb2Nr --build-arg S6_VERSION=s6v2 --build-arg VARIANT=a2b --build-arg A2B_DEFAULT=true --tag local/aria2:a2b-latest .
+build --force-rm --build-arg RELEASE_LOCK_B64=Zml4dHVyZS1sb2Nr --build-arg S6_VERSION=s6v3 --build-arg VARIANT=standard --build-arg A2B_DEFAULT=false --tag local/aria2:latest-s6v3 .
+build --force-rm --build-arg RELEASE_LOCK_B64=Zml4dHVyZS1sb2Nr --build-arg S6_VERSION=s6v3 --build-arg VARIANT=a2b --build-arg A2B_DEFAULT=true --tag local/aria2:a2b-latest-s6v3 .
 EXPECTED
 S6_VERSION=s6v3 NO_CACHE=true check_build a2b <<'EXPECTED'
-build --force-rm --no-cache --build-arg S6_VERSION=s6v3 --build-arg VARIANT=a2b --build-arg A2B_DEFAULT=true --tag local/aria2:a2b-latest-s6v3 .
+build --force-rm --no-cache --build-arg RELEASE_LOCK_B64=Zml4dHVyZS1sb2Nr --build-arg S6_VERSION=s6v3 --build-arg VARIANT=a2b --build-arg A2B_DEFAULT=true --tag local/aria2:a2b-latest-s6v3 .
 EXPECTED
 : > "${BUILD_LOG}"
 rc=0
@@ -50,4 +51,10 @@ if [[ $rc != 2 || -s $BUILD_LOG ]]; then
     echo '无效的 s6 版本必须在构建前拒绝' >&2
     exit 1
 fi
-echo 'PASS: 默认构建、四组镜像标签、环境变量和无效版本检查'
+rc=0
+RELEASE_LOCK='' bash "${TESTS}/../build.sh" standard 2>/dev/null || rc=$?
+if [[ $rc == 0 || -s $BUILD_LOG ]]; then
+    echo '显式空发布锁必须失败，不得退回 latest' >&2
+    exit 1
+fi
+echo 'PASS: 默认构建、四组镜像标签、环境变量、无效版本与空发布锁检查'

@@ -180,7 +180,7 @@ environment:
 
 ## 本地构建
 
-请在仓库根目录使用支持 BuildKit 的 Docker。编译工具链随构建镜像提供，宿主无需另装 Rust。可指定独立的镜像名，避免替换本机已有的发布标签。
+请在仓库根目录使用支持 BuildKit 的 Docker，且宿主有 Bash、curl、git、jq 与 base64。编译工具链随构建镜像提供，宿主无需另装 Rust。可指定独立的镜像名，避免替换本机已有的发布标签。
 
 ```bash
 IMAGE=local/aria2 ./build.sh standard
@@ -194,7 +194,12 @@ IMAGE=local/aria2 ./build.sh standard
 ./build.sh all                # v2 的两个变体
 ./build.sh a2b s6v3          # 仅构建 a2b-latest-s6v3
 ./build.sh all all            # 四个镜像
-docker build --build-arg S6_VERSION=s6v3 -t superng6/aria2:latest-s6v3 .
+# 直接调用 Docker 时同样提供锁；也可用 build.sh 省略该步骤（默认锁定 latest）
+LOCK=$(bash scripts/release-lock.sh prepare) && \
+docker build --build-arg "RELEASE_LOCK_B64=$(printf '%s' "$LOCK" | base64 | tr -d '\n')" \
+  --build-arg S6_VERSION=s6v3 -t superng6/aria2:latest-s6v3 .
 ```
 
 更多信息见[开发说明](DEVELOPMENT_SPEC.md)和[测试指南](../tests/README.md)。
+
+本地 `build.sh` 在一次运行中锁定配套核心和 UI 的最新正式 Release，再构建所有选定变体。要复现已确认的一对版本，可运行 `RELEASE_LOCK="$(bash scripts/release-lock.sh prepare "$CORE_TAG" "$CORE_COMMIT" "$UI_TAG" "$UI_COMMIT")" ./build.sh`（提交参数须为 40 位 SHA）。锁定失败时不开始构建，不会悄悄改用其他版本。镜像内 `/aria2/release-lock.json` 可核对实际采用的配套标签、源码提交和制品摘要。Docker 正式开发版的手动发布必须显式指定这四个参数。

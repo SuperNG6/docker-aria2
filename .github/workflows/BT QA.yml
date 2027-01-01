@@ -1,0 +1,187 @@
+name: BT file filter isolated Docker QA
+
+on:
+  push:
+    branches: [qa/bt-file-filter-20270101]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bt-file-filter-isolated-qa
+  cancel-in-progress: false
+
+# 此 workflow 只放在本次隔离 qa 分支。禁止合并到正式分支。
+env:
+  CORE_SHA: a6fafe1bc02169992f70a43e2eea61cef821d53f
+  UI_SHA: 9d7005fc6545d5bd8d660ffea242055386195c22
+  QA_TAG: qa-20270101 # 仅用于模拟本地制品命名；不是 GitHub Release。
+
+jobs:
+  prepare:
+    if: github.repository == 'SuperNG6/docker-aria2' && github.ref == 'refs/heads/qa/bt-file-filter-20270101'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: 检出已审查的核心提交
+        uses: actions/checkout@v7
+        with:
+          repository: SuperNG6/aria2
+          ref: ${{ env.CORE_SHA }}
+          path: qa-core
+          persist-credentials: false
+
+      - name: 检出已审查的 AriaNg 提交
+        uses: actions/checkout@v7
+        with:
+          repository: SuperNG6/AriaNg
+          ref: ${{ env.UI_SHA }}
+          path: qa-ui
+          persist-credentials: false
+
+      - name: 验证确切源码提交
+        run: |
+          test "$(git -C qa-core rev-parse HEAD)" = "$CORE_SHA"
+          test "$(git -C qa-ui rev-parse HEAD)" = "$UI_SHA"
+
+      - name: 核心现有发布工具链（只准备，不发布）
+        id: core-batch
+        working-directory: qa-core
+        run: |
+          bash .github/linux/batch.sh >> "$GITHUB_OUTPUT"
+
+      - name: 核心静态 linux-amd64 制品及现有 Docker 烟测
+        working-directory: qa-core
+        env:
+          TARGET: linux-amd64
+          DEBIAN_IMAGE: ${{ steps.core-batch.outputs.image }}
+          DEBIAN_SNAPSHOT: ${{ steps.core-batch.outputs.snapshot }}
+        run: |
+          GITHUB_SHA="$CORE_SHA" bash .github/linux/run.sh
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: qa-ui/package-lock.json
+
+      - name: AriaNg 单元测试、翻译契约和真实 AllInOne
+        working-directory: qa-ui
+        run: |
+          npm ci
+          npm test
+          npm run test:i18n-release
+          npx gulp clean build-bundle
+
+      - name: 建立 QA-only 制品与共同摘要锁
+        run: |
+          set -euo pipefail
+          assets="$RUNNER_TEMP/bt-qa-assets"
+          mkdir -p "$assets"
+          file=aria2-linux-amd64.tar.gz
+          ui="AriaNg-$QA_TAG-AllInOne.zip"
+          cp "qa-core/dist/$file" "$assets/"
+          (cd qa-ui/dist && zip -qr "$assets/$ui" .)
+          cd "$assets"
+          sha256sum "$file" > SHA256SUMS
+          core_hash=$(cut -d ' ' -f1 SHA256SUMS)
+          sums_hash=$(sha256sum SHA256SUMS | cut -d ' ' -f1)
+          ui_hash=$(sha256sum "$ui" | cut -d ' ' -f1)
+          jq -cn --arg tag "$QA_TAG" --arg core "$CORE_SHA" --arg ui "$UI_SHA" \
+            --arg core_file "$file" --arg core_hash "$core_hash" --arg sums_hash "$sums_hash" \
+            --arg ui_file "$ui" --arg ui_hash "$ui_hash" \
+            '{core:{tag:$tag,commit:$core,assets:{($core_file):$core_hash,SHA256SUMS:$sums_hash}},
+              ui:{tag:$tag,commit:$ui,assets:{($ui_file):$ui_hash}}}' > release-lock.json
+          jq . release-lock.json
+
+      - name: 在本工作流内传递配套制品（不创建 Release 或镜像）
+        uses: actions/upload-artifact@v7
+        with:
+          name: bt-qa-assets
+          path: ${{ runner.temp }}/bt-qa-assets/
+          if-no-files-found: error
+          retention-days: 3
+
+  runtime:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        s6: [s6v2, s6v3]
+        variant: [standard, a2b]
+    env:
+      TEST_PLATFORM: linux/amd64
+      VARIANT: ${{ matrix.variant }}
+      S6_VERSION: ${{ matrix.s6 }}
+      TEST_ARTIFACTS: /tmp/bt-qa-results
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: bt-qa-assets
+          path: ci-bt-assets
+
+      - name: 仅 QA：把下载传输替换为工作流内的真实制品
+        run: |
+          set -euo pipefail
+          # 只替换下载语句和只读制品挂载；生产 release-lock 的全部检查仍实际执行。
+          python3 - <<'PY'
+          from pathlib import Path
+
+          def exactly_once(path, old, new):
+              p = Path(path)
+              text = p.read_text()
+              if text.count(old) != 1:
+                  raise SystemExit(f"Unexpected QA adapter target in {path}")
+              p.write_text(text.replace(old, new, 1))
+
+          exactly_once(
+              "scripts/release-lock.sh",
+              '    curl -fsSL -o "$file" "https://github.com/SuperNG6/$repo/releases/download/$tag/$file"',
+              '    cp "/qa-assets/$file" "$file"',
+          )
+          exactly_once(
+              "Dockerfile",
+              "RUN --mount=type=bind,source=scripts/release-lock.sh,target=/tmp/release-lock.sh ",
+              "RUN --mount=type=bind,source=ci-bt-assets,target=/qa-assets "
+              "--mount=type=bind,source=scripts/release-lock.sh,target=/tmp/release-lock.sh ",
+          )
+          PY
+          git diff --check
+          git diff -- Dockerfile scripts/release-lock.sh
+
+      - name: 实际构建本地镜像（禁止任何镜像推送）
+        run: |
+          set -euo pipefail
+          lock=$(base64 -w0 ci-bt-assets/release-lock.json)
+          a2b=false
+          if [[ "$VARIANT" == a2b ]]; then a2b=true; fi
+          docker build --platform "$TEST_PLATFORM" \
+            --build-arg "RELEASE_LOCK_B64=$lock" \
+            --build-arg "S6_VERSION=$S6_VERSION" \
+            --build-arg "VARIANT=$VARIANT" \
+            --build-arg "A2B_DEFAULT=$a2b" \
+            --tag aria2:qa .
+
+      - name: 检查实际本地镜像保存共同制品锁
+        run: |
+          docker run --rm --network none --entrypoint cat aria2:qa /aria2/release-lock.json |
+            jq -e --slurpfile expected ci-bt-assets/release-lock.json '. == $expected[0]' >/dev/null
+
+      - name: s6 / WebUI / RPC / 原卷 / 任务生命周期完整回归
+        run: |
+          bash tests/run.sh aria2:qa "$VARIANT" all
+
+      - name: 上传本地测试结果（含 bt-threshold）
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: bt-qa-${{ matrix.s6 }}-${{ matrix.variant }}
+          path: /tmp/bt-qa-results
+          if-no-files-found: warn
+          retention-days: 3

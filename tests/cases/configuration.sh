@@ -35,6 +35,25 @@ core_proxy() {
         ."bt-tracker-proxy-remote-dns" == "false" and ."bt-tracker-proxy-udp" == "false"' <<< "$opts"
     if grep -q '^bt-tracker-proxy=' /config/aria2.conf; then die '环境变量不应写回代理'; fi
 }
+bt_threshold_missing_prepare() {
+    sed -i '/^bt-min-file-size=/d' /config/aria2.conf
+}
+bt_threshold_missing() {
+    assert '旧卷缺键时沿用核心默认值' jq -e '.result."bt-min-file-size" == "0"' <<< "$(rpc aria2.getGlobalOption)"
+    if grep -q '^bt-min-file-size=' /config/aria2.conf; then die '旧卷的非受管阈值不应被写回'; fi
+}
+bt_threshold_file_prepare() {
+    printf '\nbt-min-file-size=100MB\n' >> /config/aria2.conf
+}
+bt_threshold_file() {
+    assert '沿用用户文件阈值' jq -e '.result."bt-min-file-size" == "100MB"' <<< "$(rpc aria2.getGlobalOption)"
+    assert '用户阈值未被修改' grep -Fxq bt-min-file-size=100MB /config/aria2.conf
+    equal 1 "$(grep -c '^bt-min-file-size=' /config/aria2.conf)" '文件阈值键唯一'
+}
+bt_threshold_override() {
+    assert 'BT_MIN_FILE_SIZE=0 覆盖旧卷文件阈值' jq -e '.result."bt-min-file-size" == "0"' <<< "$(rpc aria2.getGlobalOption)"
+    assert '环境变量未写回旧卷' grep -Fxq bt-min-file-size=100MB /config/aria2.conf
+}
 config_upgrade_prepare() {
     sed -i 's/^bt-min-file-size=0$/bt-min-file-size=100MB/' /config/aria2.conf
     sed -i 's/^bt-remove-unselected-file-immediately=true$/bt-remove-unselected-file-immediately=false/;s/^max-tries=10$/max-tries=0/' /config/aria2.conf

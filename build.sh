@@ -18,6 +18,7 @@ build_variant() {
     echo "构建 ${IMAGE}:${tag} (S6_VERSION=${version}, VARIANT=${variant}, A2B_DEFAULT=${a2b_default})"
     docker build \
         "${DOCKER_ARGS[@]}" \
+        --build-arg "RELEASE_LOCK_B64=${RELEASE_LOCK_B64}" \
         --build-arg "S6_VERSION=${version}" \
         --build-arg "VARIANT=${variant}" \
         --build-arg "A2B_DEFAULT=${a2b_default}" \
@@ -30,6 +31,14 @@ if (( $# > 2 )) || [[ ! $VARIANT =~ ^(standard|a2b|all)$ || ! $S6_VERSION =~ ^(s
     echo "可选环境变量: IMAGE=superng6/aria2 NO_CACHE=true|false S6_VERSION=s6v2|s6v3|all" >&2
     exit 2
 fi
+
+# 同一次本地构建的全部变体共用一批发布制品。显式提供的锁不重新解析。
+if [[ ! -v RELEASE_LOCK ]]; then
+    RELEASE_LOCK=$(bash "$(dirname "${BASH_SOURCE[0]}")/scripts/release-lock.sh" prepare)
+fi
+[ -n "$RELEASE_LOCK" ] || { echo '缺少发布锁' >&2; exit 1; }
+
+RELEASE_LOCK_B64=$(printf '%s' "$RELEASE_LOCK" | base64 | tr -d '\n')
 
 for version in s6v2 s6v3; do
     [[ $S6_VERSION == all || $S6_VERSION == "$version" ]] || continue

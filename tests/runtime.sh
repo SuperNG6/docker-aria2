@@ -13,6 +13,11 @@ assert 'WebUI 可访问' curl -fsS --max-time 3 http://127.0.0.1:8080/ -o /dev/n
 . "${TESTS}/cases/configuration.sh"
 # 重启类场景的准备步骤，以及必须保留启动结果的检查，不套用下面的测试基线配置。
 case "${CASE}" in
+    bt-threshold-missing-prepare) bt_threshold_missing_prepare; exit ;;
+    bt-threshold-missing) bt_threshold_missing; exit ;;
+    bt-threshold-file-prepare) bt_threshold_file_prepare; exit ;;
+    bt-threshold-file) bt_threshold_file; exit ;;
+    bt-threshold-override) bt_threshold_override; exit ;;
     config-upgrade-prepare) config_upgrade_prepare; exit ;;
     hook-registration-prepare) hook_registration_prepare; exit ;;
     rpc-tls-prepare) rpc_tls_prepare; exit ;;

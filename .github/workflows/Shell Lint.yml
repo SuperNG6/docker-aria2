@@ -5,6 +5,7 @@ on:
     paths:
       - 'root/**'
       - 'tests/**'
+      - 'scripts/**'
       - 'build.sh'
       - '.shellcheckrc'
       - '.github/workflows/**'
@@ -17,6 +18,7 @@ on:
     paths:
       - 'root/**'
       - 'tests/**'
+      - 'scripts/**'
       - 'build.sh'
       - '.shellcheckrc'
       - '.github/workflows/**'

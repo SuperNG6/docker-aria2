@@ -40,43 +40,20 @@ COPY --from=contract-build /contracts /contracts
 
 FROM base-${S6_VERSION} AS builder
 
-RUN case "$(uname -m)" in \
-         x86_64)        ARCH=amd64 ;; \
-         aarch64)       ARCH=arm64 ;; \
-         armv7l)        ARCH=armv7 ;; \
-         i386|i686)     ARCH=i386 ;; \
-         *) echo "unsupported arch: $(uname -m)" >&2; exit 1 ;; \
+# 每次发布构建只消费 prepare 锁定的制品，jq 仅存在于下载阶段。
+ARG RELEASE_LOCK_B64
+RUN --mount=type=bind,source=scripts/release-lock.sh,target=/tmp/release-lock.sh \
+    apk add --no-cache jq \
+    && case "$(uname -m)" in \
+         x86_64) ARCH=amd64 ;; \
+         aarch64) ARCH=arm64 ;; \
+         armv7l) ARCH=armv7 ;; \
+         i386|i686) ARCH=i386 ;; \
+         *) exit 1 ;; \
        esac \
     && cd /tmp \
-    && URL=$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/SuperNG6/aria2/releases/latest) \
-    && TAG=${URL##*/} && test -n "$TAG" \
-    && BASE="https://github.com/SuperNG6/aria2/releases/download/$TAG" \
-    && FILE="aria2-linux-${ARCH}.tar.gz" \
-    && curl -fsSL -o "$FILE" "$BASE/$FILE" \
-    && curl -fsSL -o SHA256SUMS "$BASE/SHA256SUMS" \
-    && awk -v file="$FILE" '$2 == file { print $1 "  " file }' SHA256SUMS > core.sha256 \
-    && test -s core.sha256 && sha256sum -c core.sha256 \
-    && tar -xzf "$FILE" ./aria2c ./build-info.json \
-    && echo "$TAG" > core.version \
-    && ./aria2c --no-conf --version > version \
-    && ./aria2c --no-conf --help=#all > options \
-    && if ! grep -Fq 'BitTorrent File Filter' version || ! grep -Fq -- '--bt-min-file-size=' options; then \
-        echo "aria2 $TAG 缺少 BitTorrent File Filter 标识或 --bt-min-file-size 选项，请先发布配套核心" >&2; exit 1; fi \
-    && grep -q -- '--bt-remove-unselected-file-immediately' options \
-    && grep -q -- '--bt-tracker-proxy=' options \
-    && grep -q -- '--retry-on-unknown' options
-
-RUN LATEST_URL=$(curl -fsSL -o /dev/null -w '%{url_effective}' \
-             https://github.com/SuperNG6/AriaNg/releases/latest) \
-    && VER=${LATEST_URL##*/} \
-    && [ -n "${VER}" ] \
-    && curl -fsSL -o /tmp/ariang.zip \
-       "https://github.com/SuperNG6/AriaNg/releases/download/${VER}/AriaNg-${VER}-AllInOne.zip" \
-    && busybox unzip -p /tmp/ariang.zip index.html > /tmp/index.html \
-    && test -s /tmp/index.html \
-    && if ! grep -Fq 'BitTorrent File Filter' /tmp/index.html || ! grep -Fq 'bt-min-file-size' /tmp/index.html; then \
-        echo "AriaNg $VER 缺少 BitTorrent File Filter 标识或 bt-min-file-size 选项，请先发布配套 AllInOne" >&2; exit 1; fi \
-    && echo "${VER}" > /tmp/ariang.ver
+    && lock="$(printf '%s' "$RELEASE_LOCK_B64" | base64 -d)" \
+    && RELEASE_LOCK="$lock" bash /tmp/release-lock.sh fetch "$ARCH"
 
 
 FROM base-${S6_VERSION}
@@ -95,7 +72,7 @@ COPY --from=helper --chmod=755 /aria2-helper /usr/local/bin/aria2-helper
 COPY --from=builder /tmp/index.html       /www/index.html
 COPY --from=builder /tmp/ariang.ver       /tmp/ariang.ver
 COPY --from=builder /tmp/aria2c /usr/local/bin/aria2c
-COPY --from=builder /tmp/core.version /tmp/build-info.json /aria2/
+COPY --from=builder /tmp/core.version /tmp/build-info.json /tmp/release-lock.json /aria2/
 
 # 公共依赖：curl/wget 由基础镜像提供，此处只补基础镜像没有的包
 RUN apk add --no-cache darkhttpd \

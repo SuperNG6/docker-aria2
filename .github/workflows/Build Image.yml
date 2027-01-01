@@ -2,6 +2,23 @@ name: 构建 Aria2 Docker 镜像
 
 on:
   workflow_dispatch:
+    inputs:
+      core_tag:
+        description: 已确认的 aria2 正式发布标签
+        required: true
+        type: string
+      core_commit:
+        description: 对应的 aria2 完整源码 SHA（40 位）
+        required: true
+        type: string
+      ui_tag:
+        description: 已确认的 AriaNg 正式发布标签
+        required: true
+        type: string
+      ui_commit:
+        description: 对应的 AriaNg 完整源码 SHA（40 位）
+        required: true
+        type: string
 
 env:
   DOCKER_IMAGE: superng6/aria2
@@ -13,14 +30,33 @@ concurrency:
 
 jobs:
   release-guard:
-    name: 检查开发版发布分支
+    name: 检查分支并锁定配套发布
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      lock: ${{ steps.prepare.outputs.lock }}
     steps:
       - name: 只允许从 dev 发布
         if: github.ref != 'refs/heads/dev'
         run: |
           echo '开发版镜像只能从 dev 分支发布。' >&2
           exit 1
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: 一次解析所有核心和 AriaNg 资产摘要
+        id: prepare
+        env:
+          CORE_TAG: ${{ inputs.core_tag }}
+          CORE_COMMIT: ${{ inputs.core_commit }}
+          UI_TAG: ${{ inputs.ui_tag }}
+          UI_COMMIT: ${{ inputs.ui_commit }}
+        run: |
+          lock=$(bash scripts/release-lock.sh prepare "$CORE_TAG" "$CORE_COMMIT" "$UI_TAG" "$UI_COMMIT")
+          test -n "$lock"
+          printf 'lock=%s\n' "$(printf '%s' "$lock" | base64 -w0)" >> "$GITHUB_OUTPUT"
+          jq . <<< "$lock" >> "$GITHUB_STEP_SUMMARY"
 
   build:
     runs-on: ubuntu-latest
@@ -70,6 +106,7 @@ jobs:
           file: ./Dockerfile
           platforms: ${{ matrix.platform }}
           build-args: |
+            RELEASE_LOCK_B64=${{ needs.release-guard.outputs.lock }}
             S6_VERSION=${{ matrix.s6 }}
             VARIANT=${{ matrix.variant }}
             A2B_DEFAULT=${{ matrix.variant == 'a2b' && 'true' || 'false' }}
@@ -77,8 +114,7 @@ jobs:
             ${{ env.DOCKER_IMAGE }}
             ${{ env.GHCR_IMAGE }}
           outputs: type=image,push-by-digest=true,name-canonical=true,push=true
-          # 不启用 buildx cache：项目本身很轻量，且 Dockerfile 里的 aria2b/AriaNg/aria2c
-          # 拉的是 GitHub Releases 最新版，缓存命中会让用户拿到旧版本
+          # 不启用 buildx cache：aria2b 仍按原有规则拉取最新 Release。
 
       - name: 导出 digest
         run: |
@@ -169,7 +205,7 @@ jobs:
   smoke-test:
     name: 运行检查（${{ matrix.s6 }}·${{ matrix.variant }}·${{ matrix.platform }}）
     runs-on: ubuntu-latest
-    needs: build
+    needs: [release-guard, build]
     permissions:
       contents: read
       packages: read
@@ -366,7 +402,11 @@ jobs:
           exit 1
 
       - name: 核对 SuperNG6 核心发布信息和二进制
+        env:
+          RELEASE_LOCK_B64: ${{ needs.release-guard.outputs.lock }}
         run: |
+          lock=$(printf '%s' "$RELEASE_LOCK_B64" | base64 -d)
+          docker exec "${SMOKE_NAME}" cat /aria2/release-lock.json | jq -e --argjson lock "$lock" '. == $lock' >/dev/null
           docker exec "${SMOKE_NAME}" test -s /aria2/core.version
           docker exec "${SMOKE_NAME}" test -s /etc/ssl/certs/ca-certificates.crt
           docker exec "${SMOKE_NAME}" cat /aria2/build-info.json | jq -er '.aria2c_sha256 + "  /usr/local/bin/aria2c"' \

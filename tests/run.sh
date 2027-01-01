@@ -12,14 +12,14 @@ LIB_CASES=(logs parts filter-rules filter-guard filter-failure paths move-fallba
 [ "${VARIANT}" != a2b ] || LIB_CASES+=(a2b-scheme)
 RUNTIME_CASES=(identity core-proxy core-selection http http-nested complex-bt magnet filter-partial filter-all selected parts-no-move single-bt
     cross-device move-failure repeat pause-move pause-failure pause-disable pause-resume recycle delete recycle-failure recycle-conflict peer-complete repeat-active recycle-active
-    stop-inactive reserved ownership-root ownership-custom config-upgrade hook-registration rpc-tls)
+    stop-inactive reserved ownership-root ownership-custom config-upgrade bt-threshold hook-registration rpc-tls)
 # 需要 root 观察 s6 服务的场景
 ROOT_CASES=()
 [ "${VARIANT}" != a2b ] || ROOT_CASES+=(a2b-default a2b-restart)
 # 先执行 "<场景>-prepare"，再重启容器，最后断言
 RESTART_CASES=(config-upgrade hook-registration rpc-tls)
 # 含固定等待的慢场景先启动，并行时总耗时由它们决定
-SLOW_CASES=(pause-move pause-failure pause-disable pause-resume config-upgrade hook-registration rpc-tls)
+SLOW_CASES=(pause-move pause-failure pause-disable pause-resume config-upgrade bt-threshold hook-registration rpc-tls)
 CASES=()
 for c in "${LIB_CASES[@]}"; do CASES+=("lib:${c}"); done
 CASES+=("${RUNTIME_CASES[@]}" "${ROOT_CASES[@]}")
@@ -133,6 +133,33 @@ run_case() {
         docker exec --user root "${container}" bash /tmp/tests/root.sh "${name}"
         return
     fi
+    if [[ "$name" == bt-threshold ]]; then
+        # 同一个配置卷先模拟缺键旧卷和用户设置，再以新容器覆盖环境变量；
+        # 停止覆盖容器后，原容器（无环境变量）重新启动并恢复文件值。
+        local override="${container}-override"
+        docker exec --user abc "${env[@]}" "$container" bash /tmp/tests/runtime.sh bt-threshold-missing-prepare || return 1
+        docker restart "$container" >/dev/null || return 1
+        wait_ready "$container" || return 1
+        docker exec --user abc "${env[@]}" "$container" bash /tmp/tests/runtime.sh bt-threshold-missing || return 1
+        docker exec --user abc "${env[@]}" "$container" bash /tmp/tests/runtime.sh bt-threshold-file-prepare || return 1
+        docker restart "$container" >/dev/null || return 1
+        wait_ready "$container" || return 1
+        docker exec --user abc "${env[@]}" "$container" bash /tmp/tests/runtime.sh bt-threshold-file || return 1
+        docker stop "$container" >/dev/null || return 1
+        # `--volumes-from` 复用本场景匿名卷；不接触宿主生产配置。
+        start_container "$name" "$override" --name "$override" "${@:3}" \
+            --volumes-from "$container" -e BT_MIN_FILE_SIZE=0 || return 1
+        wait_ready "$override" || return 1
+        docker exec --user abc "${env[@]}" "$override" bash /tmp/tests/runtime.sh bt-threshold-override || {
+            docker logs "$override" >&2 || true
+            return 1
+        }
+        docker rm -f "$override" >/dev/null || return 1
+        docker start "$container" >/dev/null || return 1
+        wait_ready "$container" || return 1
+        docker exec --user abc "${env[@]}" "$container" bash /tmp/tests/runtime.sh bt-threshold-file
+        return
+    fi
     if in_list "${name}" "${RESTART_CASES[@]}"; then
         docker exec --user abc "${env[@]}" "${container}" bash /tmp/tests/runtime.sh "${name}-prepare" || return 1
         docker restart "${container}" >/dev/null || return 1
@@ -180,7 +207,7 @@ run_scenario() {
     fi
     if start_container "${name}" "${container}" "${args[@]}" > "${destination}/case.log" 2>&1 \
         && wait_ready "${container}" \
-        && run_case "${name}" "${container}" >> "${destination}/case.log" 2>&1; then
+        && run_case "${name}" "${container}" "${args[@]:2}" >> "${destination}/case.log" 2>&1; then
         echo PASS > "${destination}/result"
         printf 'PASS %s\n' "${name}"
     else

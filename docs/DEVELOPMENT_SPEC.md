@@ -21,13 +21,13 @@ Dockerfile 的全局构建参数 `S6_VERSION` 同时选择下载核心的 `build
 
 独立的 helper 阶段使用 `rust:1.100.1-trixie`，在构建机上用 rust-lld 和 musl 交叉编译，目标平台由 BuildKit 提供。运行镜像只从这个阶段复制静态程序到 `/usr/local/bin/aria2-helper`。测试专用的 `contract-build` 编译测试程序，在目标的 `debug` 目录树中查找可执行文件，由 `contracts` 阶段导出为 `/contracts`。
 
-builder 从最新 release 下载 SuperNG6/aria2 静态 aria2c 和 AriaNg AllInOne，使用基础镜像自带的 BusyBox unzip 提取 `index.html`。核心从同一发布标签下载目标压缩包与 SHA256SUMS，校验通过后检查即时清理、Tracker 代理及增强重试选项。镜像保留 `/aria2/core.version` 和 `/aria2/build-info.json`，CI 核对可执行文件摘要及 CA 证书。最终镜像只额外安装通用依赖 `darkhttpd`。测试工具和 Rust 编译器不复制进运行镜像。
+builder 只消费 [release-lock.sh](../scripts/release-lock.sh) 生成的锁定数据。准备阶段核对正式 Release 标签、标签指向的实际源码提交（支持附注标签），并一次性获取核心各架构包、SHA256SUMS、AriaNg AllInOne 的 GitHub API 资产摘要。下载阶段校验全部外部资产摘要、核心 SHA256SUMS 与 API 摘要一致，以及 build-info 中的目标架构、源码提交和程序摘要，然后才运行核心的版本与帮助检查。镜像保留 `/aria2/release-lock.json`、`/aria2/core.version` 和 `/aria2/build-info.json`，CI 核对共同的锁、可执行文件摘要及 CA 证书。最终镜像只额外安装通用依赖 `darkhttpd`。测试工具和 Rust 编译器不复制进运行镜像。
 
-**BT 小文件过滤的发布顺序**。三个项目的开发分支、接口和测试结果见 [联调交接记录](https://github.com/SuperNG6/aria2/blob/9a347b71ff403e948376b2f643dc34c8380fcd0b/doc/bt-file-filter-handoff.md)。先发布带有 `BitTorrent File Filter` 标识与 `--bt-min-file-size` 选项的 SuperNG6/aria2 Linux 静态包及校验文件，再发布支持该能力的 SuperNG6/AriaNg AllInOne。确认两个仓库的 `releases/latest` 均已指向相应版本，最后重新构建并验证 Docker 开发版。Dockerfile 检查核心 `--version` 的标识、`--help=#all` 的选项及 AllInOne 的 `index.html` 中的这两项。实际 RPC 能力由 `aria2.getVersion` 的 `enabledFeatures` 标识确认，`aria2.getGlobalOption` 用于读取默认阈值。构建不会读取本地其他仓库源码，现有镜像标签也不会随源码自动更新。
+**BT 小文件过滤的发布顺序**。三个项目的开发分支、接口和测试结果见 [联调交接记录](https://github.com/SuperNG6/aria2/blob/9a347b71ff403e948376b2f643dc34c8380fcd0b/doc/bt-file-filter-handoff.md)。先发布带有 `BitTorrent File Filter` 标识与 `--bt-min-file-size` 选项的 SuperNG6/aria2 Linux 静态包及校验文件，再发布支持该能力的 SuperNG6/AriaNg AllInOne。确认配套发布源码包含已审核的修复，再为 Docker dev 手动发布指定两个正式标签与各自完整源码 SHA；12 个构建作业共用一次准备的锁，不在各架构独立追随 latest。Dockerfile 检查核心 `--version` 的标识、`--help=#all` 的选项及 AllInOne 的 `index.html` 中的这两项。实际 RPC 能力由 `aria2.getVersion` 的 `enabledFeatures` 标识确认，`aria2.getGlobalOption` 用于读取默认阈值。构建不会读取本地其他仓库源码，现有镜像标签也不会随源码自动更新。
 
 `VARIANT=a2b` 额外安装 `iptables`、`iptables-legacy` 和 `ipset`。按 `TARGETARCH`、`TARGETVARIANT` 从 SuperNG6/aria2b 最新发布下载 Rust 静态程序 `aria2b-linux-{amd64,arm64,armv7}`，其他平台构建失败。用同一标签的 `SHA256SUMS` 校验程序、`LICENSE` 和 `licenses.tar.gz`，许可文件放在 `/usr/share/licenses/aria2b/`。核对 `aria2b --version` 后将版本写入 `/aria2/build-date`。`standard` 不下载这些文件并删除 aria2b 服务目录。`A2B_DEFAULT` 与变体配套，供运行时默认开关使用。仓库的 Compose 示例和 CI 为 a2b 提供 `NET_ADMIN`，并在可用时只读挂载 `/lib/modules`。
 
-builder 在目标架构环境运行，按 `uname -m` 选择 aria2c 资产。映射为 `x86_64 → amd64`、`aarch64 → arm64`、`armv7l → armv7`、`i386/i686 → i386`。仅前三种进入 CI 和发布矩阵。i386 仅保留标准版构建映射。未知架构构建失败。本地使用 `./build.sh [standard|a2b|all] [s6v2|s6v3|all]` 同时设置 `VARIANT` 与 `A2B_DEFAULT`。默认 `--no-cache`，使最新上游 release 在重建时重新下载。
+builder 在目标架构环境运行，按 `uname -m` 选择 aria2c 资产。映射为 `x86_64 → amd64`、`aarch64 → arm64`、`armv7l → armv7`、`i386/i686 → i386`。仅前三种进入 CI 和发布矩阵。i386 仅保留标准版构建映射。未知架构构建失败。本地使用 `./build.sh [standard|a2b|all] [s6v2|s6v3|all]` 同时设置 `VARIANT` 与 `A2B_DEFAULT`。本地 `build.sh` 默认一次锁定两个 latest 正式 Release，也可显式传入指定版本的 `RELEASE_LOCK`；无锁的直接 Docker 完整构建会失败而不回退。默认 `--no-cache`，使仍按原规则取 latest 的 aria2b 在重建时重新下载。
 
 ## 3. 启动顺序与服务监管
 
@@ -108,7 +108,7 @@ services.d  由 s6 监管 aria2c、webui、aria2b
 | --- | --- |
 | [Rust](../.github/workflows/Rust.yml) | PR 及指定分支的推送运行格式、Clippy、宿主测试和三平台 `helper` 构建。仅推送到 `rust` 时运行 12 组容器验证。amd64 跑完整场景，ARM64、ARMv7 各跑 `http`，验证下载和移动。此流程不发布镜像。 |
 | [Shell Lint](../.github/workflows/Shell%20Lint.yml) | 相关文件变更时运行 `tests/lint.sh` 和 actionlint。前者执行 Bash 语法检查、ShellCheck、测试工具自检和 `git diff --check`。 |
-| [Build Image](../.github/workflows/Build%20Image.yml) | 仅从 `dev` 手动发布开发版。先按 digest 推送到 Docker Hub 和 GHCR，再按 digest 拉取并检查版本、核心摘要、RPC 与 WebUI。amd64 另验 s6 监管、a2b 就绪及完整行为。全部通过后按 s6 版本与变体合并 manifest，发布[四组开发版标签](configuration.md#镜像与升级)。 |
+| [Build Image](../.github/workflows/Build%20Image.yml) | 仅从 `dev` 手动发布开发版。先验证双标签和源码提交、锁定制品摘要；按 digest 推送到 Docker Hub 和 GHCR，再按 digest 拉取并检查版本、核心摘要、RPC 与 WebUI。amd64 另验 s6 监管、a2b 就绪及完整行为。全部通过后按 s6 版本与变体合并 manifest，发布[四组开发版标签](configuration.md#镜像与升级)。 |
 
 12 组来自 `s6v2` / `s6v3`、`standard` / `a2b`、`linux/amd64` / `linux/arm64` / `linux/arm/v7` 的组合。ARM 作业通过 QEMU 执行。
 
@@ -132,7 +132,7 @@ services.d  由 s6 监管 aria2c、webui、aria2b
 | 回收站移动因目标不可写等原因真正失败时转永久删除 | 接受的退路，由 `recycle-failure` 场景固定。重名不属于失败，见 §5。 |
 | 完成后移动用 `mv -f`，同名文件会被覆盖；过滤只在移动流程中执行；`remove-repeat-task=true` 遇历史同名目录可能误判；`move-paused-task=true` 可能破坏原路径续传 | 已在 PRD §4 和模块设计中说明，均可用开关规避。 |
 | 经 RPC 上传的种子以 `<sha1>.torrent` 留在下载目录，不被种子策略处理 | aria2 以整个种子文件的 SHA-1 命名，无法由 infoHash 推算；`setting.conf` 注释已说明。 |
-| 三者构建时取最新 release，aria2c 和 aria2b 校验 SHA-256，AriaNg 未校验，基础镜像不固定 digest | 有意跟随上游最新版，见 §2。 |
+| aria2b 构建时取最新 Release，基础镜像不固定 digest | 沿用原设计；aria2c 和 AriaNg 改为同一批显式标签、源码提交和资产摘要锁定，以保证 BT 配套版本一致，见 §2。 |
 
 ### 8.2 评估后认定无实际影响
 

@@ -47,7 +47,9 @@ jobs:
         run: |
           a2b=false
           if [ "$VARIANT" = a2b ]; then a2b=true; fi
-          docker build --platform "$TEST_PLATFORM" --build-arg "S6_VERSION=${{ matrix.s6 }}" \
+          lock=$(bash scripts/release-lock.sh prepare)
+          lock_b64=$(printf '%s' "$lock" | base64 -w0)
+          docker build --build-arg "RELEASE_LOCK_B64=$lock_b64" --platform "$TEST_PLATFORM" --build-arg "S6_VERSION=${{ matrix.s6 }}" \
             --build-arg "VARIANT=$VARIANT" --build-arg "A2B_DEFAULT=$a2b" -t aria2:test .
           docker run --platform "$TEST_PLATFORM" --rm -e VARIANT --entrypoint /bin/sh aria2:test -ec '
             if apk info -e jq || apk info -e findutils; then exit 1; fi
