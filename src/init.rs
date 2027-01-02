@@ -274,6 +274,8 @@ pub fn service(name: &str) -> io::Result<()> {
                 "/www",
                 "--index",
                 "index.html",
+                "--header",
+                "Cache-Control: no-cache",
                 "--log",
                 "/dev/null",
                 "--port",

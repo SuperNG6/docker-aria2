@@ -445,6 +445,18 @@ jobs:
             docker exec "${SMOKE_NAME}" test ! -e /package/admin/s6-overlay
           fi
 
+      - name: 检查 WebUI 缓存校验
+        env:
+          WEB_PORT: ${{ matrix.web_port }}
+        run: |
+          url="http://127.0.0.1:${WEB_PORT}/"
+          headers=$(curl -fsSI "$url" | tr -d '\r')
+          grep -ix 'Cache-Control: no-cache' <<< "$headers"
+          modified=$(sed -n 's/^Last-Modified: //Ip' <<< "$headers")
+          test -n "$modified"
+          status=$(curl -sS -o /dev/null -w '%{http_code}' -H "If-Modified-Since: $modified" "$url")
+          test "$status" = 304
+
       - name: WebUI s6 监管测试（${{ matrix.variant }}·仅 amd64）
         if: matrix.platform == 'linux/amd64'
         env:
