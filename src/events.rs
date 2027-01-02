@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use std::{
     env,
     ffi::OsString,
-    fs::{self, File},
+    fs::File,
     io::{self, Read, Write},
     path::Path,
     process::{Command, Stdio},
@@ -18,6 +18,7 @@ use std::{
 };
 
 use crate::init::SETTINGS;
+pub const PAUSE_LOCK_PREFIX: &str = "/tmp/aria2-pause-";
 const COMPLETE: &str = "/downloads/completed";
 const RECYCLE: &str = "/downloads/recycle";
 
@@ -26,6 +27,7 @@ struct Event<'a> {
     count: u64,
     task: Task,
     hash: Option<&'a str>,
+    pause_id: Option<&'a str>,
     settings: Settings,
 }
 
@@ -62,6 +64,7 @@ fn resolve<'a>(
         count,
         task,
         hash,
+        pause_id: reply["pauseId"].as_str(),
         settings,
     })
 }
@@ -145,7 +148,8 @@ impl Event<'_> {
         result.and(self.torrent())
     }
 
-    fn finish(&self, paused: bool) -> io::Result<()> {
+    // 仅实际移入 completed 返回 true。已在目标目录和回退成功都不触发归档。
+    fn finish(&self, paused: bool) -> io::Result<bool> {
         let t = &self.task;
         let src = t.source.as_path();
         let enabled = paused
@@ -175,7 +179,7 @@ impl Event<'_> {
                     src.display()
                 );
             }
-            Ok(())
+            Ok(false)
         };
         // 进入终结整理后，移动结果只决定文件落点，不影响控制文件和分片清理。
         storage::control(&t.source);
@@ -186,7 +190,7 @@ impl Event<'_> {
         result
     }
 
-    fn move_files(&self) -> io::Result<()> {
+    fn move_files(&self) -> io::Result<bool> {
         let t = &self.task;
         let src = t.source.as_path();
         if self.settings.filter() {
@@ -194,6 +198,7 @@ impl Event<'_> {
         }
         let result =
             storage::complete(&t.source).ok_or_else(|| io::Error::other("无法确认移动结果"))?;
+        let moved = matches!(result, Placement::Moved(_));
         match result {
             Placement::Moved(path) => log!(
                 INFO,
@@ -218,7 +223,7 @@ impl Event<'_> {
                 return Err(io::Error::other(format!("请检查原位置: {}", src.display())));
             }
         }
-        Ok(())
+        Ok(moved)
     }
 
     fn pause(mut self) -> io::Result<()> {
@@ -234,16 +239,14 @@ impl Event<'_> {
             );
             return Ok(());
         }
+        // 先持锁再复查。核心在锁内拒绝恢复，避免跨盘复制时继续写入已移走的源文件。
+        // 两轮暂停相邻时，新的 worker 等旧的核对完 pauseId，不能丢掉新一轮。
         let lock = File::options()
             .create(true)
             .write(true)
             .truncate(false)
-            .open(format!("/tmp/aria2-pause-{}.lock", self.gid))?;
-        match lock.try_lock() {
-            Ok(()) => {}
-            Err(fs::TryLockError::WouldBlock) => return Ok(()),
-            Err(fs::TryLockError::Error(e)) => return Err(e),
-        }
+            .open(format!("{PAUSE_LOCK_PREFIX}{}.lock", self.gid))?;
+        lock.lock()?;
         if !self.task.source.as_path().try_exists()? {
             return Ok(());
         }
@@ -256,6 +259,7 @@ impl Event<'_> {
             )
         })?;
         if state["status"] != "paused"
+            || state["pauseId"].as_str() != self.pause_id
             || state["dir"]
                 .as_str()
                 .and_then(|s| crate::task::normalize(Path::new(s)))
@@ -274,7 +278,28 @@ impl Event<'_> {
         self.task.validate_dirs()?;
         // 两项独立执行，即使移动失败也按策略处理种子。
         let result = self.finish(true);
-        result.and(self.torrent())
+        let torrent = self.torrent();
+        if result? {
+            match self.pause_id {
+                Some(id) => {
+                    if let Err(e) = rpc::archive_paused(self.gid, id) {
+                        log!(
+                            WARNING,
+                            "文件移动",
+                            "文件已移入 completed，未能确认归档，请检查暂停列表和下载历史（GID={}，{e}）",
+                            self.gid
+                        );
+                    }
+                }
+                None => log!(
+                    WARNING,
+                    "文件移动",
+                    "文件已移入 completed，核心未启用或不支持暂停归档，任务保留在暂停列表（GID={}）",
+                    self.gid
+                ),
+            }
+        }
+        torrent
     }
 }
 
@@ -290,8 +315,8 @@ fn dispatch(kind: &str, event: &Event) -> io::Result<()> {
     })
 }
 fn spawn_worker(kind: &str, event: &Event) -> io::Result<()> {
-    let data =
-        json!({"dir":event.task.dir,"infoHash":event.hash,"settings":event.settings.snapshot()});
+    let data = json!({"dir":event.task.dir,"infoHash":event.hash,
+        "pauseId":event.pause_id,"settings":event.settings.snapshot()});
     let mut child = Command::new(env::current_exe()?)
         .args(["worker", kind, event.gid, &event.count.to_string()])
         .arg(&event.task.first)
@@ -332,7 +357,7 @@ pub fn run(kind: &str, args: &[OsString], worker: bool) -> io::Result<()> {
         )?;
         let event = resolve(gid, count, first.as_ref(), &data, settings, false)?;
         return match kind {
-            "completed" => event.finish(false),
+            "completed" => event.finish(false).map(|_| ()),
             "pause" => event.pause(),
             _ => Err(io::Error::other("未知后台事件")),
         };
@@ -342,6 +367,14 @@ pub fn run(kind: &str, args: &[OsString], worker: bool) -> io::Result<()> {
         return Ok(());
     }
     let reply = rpc::status(gid).inspect_err(|e| log!(ERROR, "RPC", "GID={gid} {e}"))?;
+    // 首次 RPC 也可能晚于下一轮暂停。旧事件只能处理核心派发时指定的那一轮。
+    if kind == "pause"
+        && let Ok(id) = env::var("ARIA2_PAUSE_ID")
+        && reply["pauseId"].as_str() != Some(id.as_str())
+    {
+        log!(INFO, "暂停任务", "暂停事件已失效，跳过整理（GID={gid}）");
+        return Ok(());
+    }
     if reply["status"] == "error" {
         return Ok(());
     }
@@ -365,7 +398,9 @@ pub fn test_finish(task: Task, hash: &str) -> io::Result<()> {
         count: 2,
         task,
         hash: Some(hash),
+        pause_id: None,
         settings: Settings::load_for_event(Path::new(SETTINGS))?,
     }
     .finish(false)
+    .map(|_| ())
 }

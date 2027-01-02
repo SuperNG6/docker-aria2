@@ -40,7 +40,7 @@ case "${CASE}" in
     single-bt) single_bt ;;
     cross-device|move-failure) move_storage "${CASE}" ;;
     repeat) repeat_task ;;
-    pause-move|pause-failure|pause-disable|pause-resume) pause_task "${CASE}" ;;
+    pause-move|pause-failure|pause-fallback|pause-disable|pause-resume) pause_task "${CASE}" ;;
     recycle|delete|recycle-failure|recycle-conflict) stop_task "${CASE}" ;;
     core-selection) core_selection ;;
     peer-complete) peer_complete ;;

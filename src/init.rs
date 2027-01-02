@@ -241,7 +241,9 @@ pub fn service(name: &str) -> io::Result<()> {
     let mut cmd = match name {
         "aria2" => {
             let mut cmd = Command::new("s6-setuidgid");
-            cmd.args(["abc", "aria2c", "--conf-path=/config/aria2.conf"])
+            // 与暂停 worker 共用按 GID 加锁的路径，只对本镜像的核心启用。
+            cmd.env("ARIA2_PAUSE_LOCK_PREFIX", crate::events::PAUSE_LOCK_PREFIX)
+                .args(["abc", "aria2c", "--conf-path=/config/aria2.conf"])
                 .arg(format!("--disk-cache={}", var("CACHE", "128M")))
                 .arg(format!("--quiet={}", var("QUIET", "true")));
             if !secret.is_empty() {
