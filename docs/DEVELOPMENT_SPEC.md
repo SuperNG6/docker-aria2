@@ -112,6 +112,8 @@ services.d  由 s6 监管 aria2c、webui、aria2b
 
 12 组来自 `s6v2` / `s6v3`、`standard` / `a2b`、`linux/amd64` / `linux/arm64` / `linux/arm/v7` 的组合。ARM 作业通过 QEMU 执行。
 
+通过 Codex 发布时，按 [AGENTS.md](../AGENTS.md#发布开发版前由-codex-撰写-release) 先阅读变更，再通过 `workflow_dispatch` 的 `release_title` 和 `release_notes` 传入标题和 Markdown 正文。首次创建 Release 时，用户说明在前，实测组件版本和折叠的构建记录在后。直接手动运行时可省略输入，此时仅发布构建信息。
+
 开发版 GitHub 预发布标签为 `dev-YYYYMMDD-r运行号`，日期取该次 Actions 运行创建的 UTC 日期，tag 指向该次构建源码提交，不标记为 Latest。发布说明记录真实上游版本、源码、运行链接和两仓可按摘要拉取的镜像引用；浮动 dev 标签不改名，稳定标签不参与。上游仍分别获取 latest，非锁定构建；检测到不同矩阵上游版或内容不一致则停止合并。两仓推送不是原子事务，部分合并已完成但其他组失败时不生成预发布。
 
 同一运行重复执行须匹配现有 tag 及记录的制品摘要，不移动 tag、不覆盖 Release；发布失败但已创建的同 SHA tag 可供重试。镜像摘要可能随 registry 保留策略失效，不能承诺永久回退。历史比较仅在最近 100 条 Release 中选择可核实且属于当前提交祖先的较早 dev 预发布，不对旧正式版作错误比较。旧工作流已经启动的运行不会自动补上这个 Job。

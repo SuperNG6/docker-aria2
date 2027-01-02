@@ -50,3 +50,20 @@ Docker Aria2 面向个人和家庭 NAS 用户，目标是简单、轻量、稳�
 ## 提交与安全
 
 近期提交标题使用 `fix:`、`test:`、`refactor:`、`docs:`、`ci:` 等前缀。拉取请求说明行为变化、受影响变体及验证命令；相关 issue 存在时附链接。不要提交 token、用户配置或下载数据；对外开放 RPC 前替换公开默认值 `SECRET=yourtoken`。
+
+## 发布开发版前，由 Codex 撰写 Release
+
+用户要求发布开发版时，先阅读本次变化并写好中文标题和正文，再触发 `dev` 的 `Build Image.yml`。用户只要求本地构建或草稿时，不触发发布。
+
+1. **确定比较范围。** 核对远端 `dev` 提交，找出最近一次源码属于本次提交祖先的开发预发布。读上一版说明及组件版本，再看两次提交之间合并的 PR、代码差异、更新记录和配置指南。首次预发布可以介绍近期功能，后续只写增量。
+2. **核对上游。** 按 Dockerfile 确认 SuperNG6/aria2、SuperNG6/AriaNg、SuperNG6/aria2b 将使用的正式 Release。逐一对比上一版镜像记录的版本，阅读变动期间各版更新说明，必要时查看代码。即使本仓库只改了 CI，上游也可能新增功能或修复问题。只写能确认且镜像用户能用到的变化。
+3. **写给 NAS 用户。** 标题点出最有价值的变化。开头说明谁会受益，用实际操作讲清在哪里用、解决什么问题。优先写新功能和体验优化，再按需写问题修复、升级说明。涉及文件清理时说清保留范围，涉及配置时说明默认值和迁移步骤。省略空章节、内部提交列表、CI 验收过程和找不到对比版本的解释。仅有维护更新时简短说明实际影响。组件版本、镜像摘要、源码和构建链接由 Actions 补充。
+4. **随构建提交文案。** 把标题存入 shell 变量 `title`，正文保存到工作区仓库外的 Markdown 文件，绝对路径存入 `notes_file`。再次核对 dev 和上游版本后，在本仓库执行一次：
+
+   ```bash
+   jq -n --arg title "$title" --rawfile notes "$notes_file" \
+     '{ref:"dev", inputs:{release_title:$title, release_notes:$notes}}' |
+     gh api --method POST 'repos/SuperNG6/docker-aria2/actions/workflows/Build%20Image.yml/dispatches' --input -
+   ```
+
+5. **回读发布结果。** 跟踪对应提交和运行号至完成。核对预发布的 tag、标题、正文和实测组件版本。若构建期间上游发生变化，重新核实影响并修正文案，保留组件版本及后面的完整构建记录。交付 Release 和 Actions 链接。

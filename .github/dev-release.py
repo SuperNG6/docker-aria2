@@ -219,28 +219,22 @@ def release_tag(created_at, run_number):
 def release_notes(rows, merges, tag, ctx, run_number):
     core, ui = rows[0]["core"], rows[0]["ui"]
     a2b = next(r["a2b"] for r in rows if r["a2b"])
-    base = (f"## Docker Aria2 开发预发布 {tag}\n\n"
-            f"- 本次源码：[{ctx['commit']}](https://github.com/{REPO}/commit/{ctx['commit']})\n"
-            f"- [Actions #{run_number}](https://github.com/{REPO}/actions/runs/{ctx['run_id']})\n"
-            f"- 下载核心：[{core['tag']}](https://github.com/SuperNG6/aria2/releases/tag/{core['tag']})"
-            f"（提交 {core['commit']}）\n"
-            f"- AriaNg：[{ui['tag']}](https://github.com/SuperNG6/AriaNg/releases/tag/{ui['tag']})\n"
-            f"- aria2b：[{a2b['tag']}](https://github.com/SuperNG6/aria2b/releases/tag/{a2b['tag']})（仅 a2b 版）\n\n"
-            "## 镜像与拉取\n\n"
-            "四种开发版标签均已发布；本工作流不更新稳定版 latest / a2b-latest 及其 s6v3 标签。\n"
-            "浮动 dev 标签以后会更新；下列索引摘要对应本次成功构建，可将表中的摘要引用直接用于 docker pull 或 Compose image（以 registry 仍保留制品为前提）。\n\n"
-            "| 开发镜像标签 | 本次 Docker Hub 镜像 | 本次 GHCR 镜像 |\n"
-            "| --- | --- | --- |\n")
+    # Codex 在触发构建前撰写正文，这里只补入实际构建信息。
+    repo = f"https://github.com/{REPO}"
+    base = ("## 📦 组件版本\n\n| 组件 | 版本 |\n| --- | --- |\n"
+            f"| Aria2 | [{core['tag']}](https://github.com/SuperNG6/aria2/releases/tag/{core['tag']}) |\n"
+            f"| AriaNg | [{ui['tag']}](https://github.com/SuperNG6/AriaNg/releases/tag/{ui['tag']}) |\n"
+            f"| aria2b（仅 aria2b 版） | [{a2b['tag']}](https://github.com/SuperNG6/aria2b/releases/tag/{a2b['tag']}) |\n\n"
+            "<details>\n<summary>构建记录和固定版本镜像</summary>\n\n"
+            f"[源码 {ctx['commit'][:7]}]({repo}/commit/{ctx['commit']}) · "
+            f"[Actions #{run_number}]({repo}/actions/runs/{ctx['run_id']}) · "
+            f"[下载核心源码](https://github.com/SuperNG6/aria2/commit/{core['commit']})\n\n"
+            "支持 amd64、arm64 和 arm/v7。要固定在本次版本，将对应的完整镜像地址填入 Compose 的 `image` 字段。\n\n"
+            "| 开发镜像标签 | Docker Hub | GHCR |\n| --- | --- | --- |\n")
     for record in merges:
         refs = [f"{repo}@{record['registries'][repo]['digest']}" for repo in REGISTRIES]
         base += f"| {record['tag']} | `{refs[0]}` | `{refs[1]}` |\n"
-    base += ("\n## 验证范围\n\n"
-             "- 12 组构建和 smoke 检查通过，amd64 运行完整容器行为回归；ARM 通过 QEMU 验证服务与版本，不等同于原生 ARM 完整回归。\n"
-             "- 四组镜像在两个 registry 的实际索引均精确匹配已测试的 amd64、arm64、arm/v7 子镜像。\n"
-             "- 上游仍使用各自 latest 正式 Release；各架构实测版本和内容一致才生成预发布。\n"
-             "- 参见[更新记录](https://github.com/" + REPO + "/blob/" + ctx["commit"]
-             + "/CHANGELOG.md)及[配置指南](https://github.com/" + REPO + "/blob/" + ctx["commit"]
-             + "/docs/configuration.md)。\n")
+    base += "\n</details>\n"
     payload = {"tag": tag, "context": ctx, "smoke": rows,
                "merges": [{k: r[k] for k in ("tag", "registries")} for r in merges]}
     finger = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
@@ -281,7 +275,7 @@ def check_existing(release, tag, commit, notes, api):
     require(resolve_tag(tag, api) == commit and release["tag_name"] == tag and
             release["prerelease"] is True and release["draft"] is False, "已有 Release 类型或 Git tag 不匹配")
     body = release["body"].rstrip("\n")
-    require(body == notes or body.startswith(notes + "\n\n"), "已有预发布的制品或说明不同；拒绝覆盖")
+    require(body == notes or body.startswith(notes + "\n\n"), "已有预发布的制品或说明不同，拒绝覆盖")
     print(f"已存在且匹配：{release['html_url']}")
     return True
 
@@ -302,15 +296,19 @@ def previous_note(tag, commit, run_number, api):
                 continue
             compared = api(f"compare/{prev_sha}...{commit}?per_page=1")
             if compared and compared["merge_base_commit"]["sha"] == prev_sha and compared["behind_by"] == 0:
-                return (f"\n\n## 与上一可比较开发预发布的差异\n\n"
-                        f"[{previous} → {tag}](https://github.com/{REPO}/compare/{prev_sha}...{commit})"
-                        f"，新增 {int(compared['ahead_by'])} 个提交；仅比较源码，不代表上游制品未变化。")
+                if prev_sha == commit:
+                    return ""
+                return f"\n\n[查看源码差异 · {previous} → {tag}](https://github.com/{REPO}/compare/{prev_sha}...{commit})"
     except (OSError, ValueError, TypeError, KeyError) as exc:
         print(f"历史比较不可用：{type(exc).__name__}", file=sys.stderr)
-    return "\n\n未找到可核实且是本次源码祖先的旧开发预发布；不与旧正式版混作比较。"
+    return ""
 
 
 def publish(tag, commit, notes, run_number, api=github_api, runner=subprocess.run):
+    title = os.getenv("RELEASE_TITLE", "").strip() or f"Docker Aria2 开发版 · {tag}"
+    intro = os.getenv("RELEASE_NOTES", "").replace("\r\n", "\n").strip()
+    if intro:
+        notes = intro + "\n\n" + notes
     path = "releases/tags/" + urllib.parse.quote(tag, safe="")
     if check_existing(api(path), tag, commit, notes, api):
         return
@@ -330,7 +328,7 @@ def publish(tag, commit, notes, run_number, api=github_api, runner=subprocess.ru
         file.write_text(text + "\n", encoding="utf-8")
         result = runner(["gh", "release", "create", tag, "--repo", REPO, "--verify-tag",
                          "--target", commit, "--prerelease", "--latest=false",
-                         "--title", f"Docker Aria2 开发预发布 {tag}", "--notes-file", str(file)], check=False)
+                         "--title", title, "--notes-file", str(file)], check=False)
     # CLI 结果未知也先核对原 Release，不盲重试或覆盖。
     if not check_existing(api(path), tag, commit, notes, api):
         raise ValueError(f"未确认 GitHub 预发布，gh 状态={result.returncode}")

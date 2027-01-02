@@ -125,6 +125,10 @@ class FixtureTest(unittest.TestCase):
         good = release.validate_merges(self.rows, records, CTX)
         notes = release.release_notes(self.rows, good, TAG, CTX, "388")
         self.assertEqual(release.release_tag("2027-01-02T23:59:59Z", "388"), TAG)
+        self.assertTrue(notes.startswith("## 📦 组件版本"))
+        self.assertEqual(notes.count("@sha256:"), 8)
+        self.assertLess(notes.index("<details>"), notes.index("@sha256:"))
+        self.assertIn("</details>", notes)
         self.assertIn("dev-webui-s6v3", notes)
         self.assertIn("ghcr.io/superng6/aria2@" + dig(299), notes)
         self.assertIn(CTX["commit"], notes)
@@ -245,9 +249,23 @@ class PublishTest(unittest.TestCase):
         self.publish()
         self.assertEqual(len(self.fake.posts), 1)
         self.assertEqual(len(self.fake.creates), 1)
+        self.assertEqual(self.fake.release["body"].strip(), self.notes)
         with self.assertRaises(ValueError):
             self.publish("different verified digest")
         self.assertEqual(len(self.fake.creates), 1)
+
+    def test_dispatch_copy_is_present_at_creation(self):
+        title = "Docker Aria2 开发版｜下载历史"
+        intro = "## 新功能\n\n重启后也能查询历史。\n\n## 体验优化\n\n保留 `/config`。"
+        with patch.dict(os.environ, RELEASE_TITLE=title, RELEASE_NOTES=intro + "\n"):
+            self.publish()
+            cmd = self.fake.creates[0]
+            self.assertEqual(cmd[cmd.index("--title") + 1], title)
+            self.assertEqual(self.fake.release["body"], intro + "\n\n" + self.notes + "\n")
+            self.publish()
+            with self.assertRaises(ValueError):
+                self.publish("different digest")
+            self.assertEqual(len(self.fake.creates), 1)
 
     def test_conflicting_tag_and_release_refused(self):
         self.fake.tag = "f" * 40
@@ -293,7 +311,7 @@ class PublishTest(unittest.TestCase):
 
         self.assertIn(f"{old_sha}...{CTX['commit']}", release.previous_note(TAG, CTX["commit"], "388", api))
         ancestor = False
-        self.assertNotIn(f"{old_sha}...{CTX['commit']}", release.previous_note(TAG, CTX["commit"], "388", api))
+        self.assertEqual("", release.previous_note(TAG, CTX["commit"], "388", api))
 
 
 if __name__ == "__main__":

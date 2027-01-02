@@ -2,6 +2,15 @@ name: 构建 Aria2 Docker 镜像
 
 on:
   workflow_dispatch:
+    inputs:
+      release_title:
+        description: 开发版标题
+        type: string
+        required: false
+      release_notes:
+        description: 面向用户的更新说明（Markdown）
+        type: string
+        required: false
 
 env:
   DOCKER_IMAGE: superng6/aria2
@@ -593,6 +602,8 @@ jobs:
       - name: 按本次源码和已验证制品创建预发布（不修改既有 Release）
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TITLE: ${{ inputs.release_title }}
+          RELEASE_NOTES: ${{ inputs.release_notes }}
           RUN_CREATED_AT: ${{ needs.release-guard.outputs.created_at }}
         run: |
           python3 .github/dev-release.py publish /tmp/dev-meta/verified-smoke.json /tmp/dev-merge-meta "$RUN_CREATED_AT"
