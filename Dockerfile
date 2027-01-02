@@ -64,6 +64,8 @@ RUN case "$(uname -m)" in \
         echo "aria2 $TAG 缺少 BitTorrent File Filter 标识或 --bt-min-file-size 选项，请先发布配套核心" >&2; exit 1; fi \
     && if ! grep -Fq -- '--download-history-db=' options; then \
         echo "aria2 $TAG 缺少 SQLite 下载历史选项，请先发布配套核心" >&2; exit 1; fi \
+    && if ! grep -Fq 'aria2.archivePausedDownload' options; then \
+        echo "aria2 $TAG 缺少暂停后移动归档接口，请先发布配套核心" >&2; exit 1; fi \
     && grep -q -- '--bt-remove-unselected-file-immediately' options \
     && grep -q -- '--bt-tracker-proxy=' options \
     && grep -q -- '--retry-on-unknown' options
@@ -80,6 +82,8 @@ RUN LATEST_URL=$(curl -fsSL -o /dev/null -w '%{url_effective}' \
         echo "AriaNg $VER 缺少 BitTorrent File Filter 标识或 bt-min-file-size 选项，请先发布配套 AllInOne" >&2; exit 1; fi \
     && if ! grep -Fq 'aria2.getDownloadHistory' /tmp/index.html && ! grep -Fq 'getDownloadHistory' /tmp/index.html; then \
         echo "AriaNg $VER 缺少下载历史接口，请先发布配套 AllInOne" >&2; exit 1; fi \
+    && if ! grep -Fq 'incompleteManualMove' /tmp/index.html; then \
+        echo "AriaNg $VER 缺少暂停后移动标识，请先发布配套 AllInOne" >&2; exit 1; fi \
     && echo "${VER}" > /tmp/ariang.ver
 
 

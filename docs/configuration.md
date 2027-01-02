@@ -113,7 +113,7 @@ docker run -d --name aria2 --restart unless-stopped \
 | `delete-empty-dir=true` | `false` | 启用内容过滤后，清理任务内的空目录。 |
 | `handle-torrent=backup-rename` | `retain`、`delete`、`backup`、`rename` | 默认按任务名备份到 `/config/backup-torrent`。其他选项依次为原地保留、删除、按原名备份、原地重命名。只处理已有的 `<infoHash>.torrent`，不处理 RPC 上传的种子。 |
 | `remove-repeat-task=true` | `false` | 若完成目录中已有同名文件夹，清理新任务文件并尝试取消新任务。自带目录的单文件 BT 也参与检测。 |
-| `move-paused-task=false` | `true` | 暂停 30 秒后仍未恢复就按完成任务整理，即使 `move-task=false` 也会移动。文件可能不完整。即使移动失败也会清理控制文件和匹配分片，原路径可能无法续传。 |
+| `move-paused-task=false` | `true` | 暂停 30 秒后仍未恢复就按完成任务整理，即使 `move-task=false` 也会移动。成功移入 completed 并写入历史后，任务从暂停列表移出。文件可能不完整。即使移动失败也会清理控制文件和匹配分片，原路径可能无法续传。 |
 
 回收站内重名时在原名后加时间戳，文件名过长时改用任务 GID。若 GID 已被占用，再追加 `-1`、`-2` 等序号。实际保存路径见 `/config/logs/recycle.log`。
 
@@ -164,6 +164,10 @@ docker run -d --name aria2 --restart unless-stopped \
 配套核心与 AriaNg 新增下载历史，默认使用配置卷中的 `/config/download-history.db`，无需额外服务或保持浏览器开启。旧配置缺少键时，Rust helper 仅添加本次启动参数，不修改原文件。可在 `/config/aria2.conf` 使用 `download-history-db=` 关闭，或指定其他可写路径；`download-history-max-results=10000` 默认保留最近一万条任务，0 禁用自动按数量淘汰。重启后生效。
 
 - 下载历史独立于当前任务及内存中的已停止列表；仍在做种的任务留在活动列表，任务结束时保存历史。
+- 开启 `move-paused-task=true` 后，成功移入 `/downloads/completed` 的暂停任务会归入「已完成」，列表和详情标注「暂停后移动」。移动时尚未下载完的任务显示橙色「手动移动（未完成）」，请核对实际下载量。已下载完再暂停做种的任务仍显示绿色「已完成」。普通暂停、已在目标目录、移动失败或回退到 `/downloads/move-failed` 都不会归档。升级前已移动的任务不会自动补录。
+- 30 秒内可以恢复下载。使用配套历史功能时，通过 RPC 更改输出路径会取消本轮整理，脚本不会按旧文件名移动。整理开始后，单独恢复或修改该任务会提示文件正在移动，全部恢复会跳过该任务。
+- 如果刚归档就断电，旧会话可能仍有一条同名暂停任务。先核对已完成目录及下载历史，确认无须续传后再移除多余的暂停项。
+- 关闭历史或历史写入失败时，已移走的文件保留在目标目录，任务仍在暂停列表。遇到归档告警，请先核对下载历史、暂停列表及 `/config/logs/move.log` 中的实际落点，直接恢复可能会重新下载。
 - AriaNg 按日期分页显示真实历史与最终文件选择；删除历史不触碰下载内容、任务或控制文件。
 - 原保存目录不代表移动后的文件位置。历史数据库应随 /config 进行备份。若存储不可用，核心报告历史不可用，不改变下载结果。
 - 升级顺序：具有 SQLite 历史选项的核心、支持历史接口的 AriaNg，然后构建 Docker 镜像。降级到旧核心且使用自定义新配置时，应删除/注释这两个新配置键；不删除历史数据库。

@@ -76,7 +76,7 @@ pub fn call(method: &str, params: &[Value]) -> io::Result<Value> {
 pub fn status(gid: &str) -> io::Result<Value> {
     let reply = call(
         "aria2.tellStatus",
-        &[json!(gid), json!(["dir", "status", "infoHash"])],
+        &[json!(gid), json!(["dir", "status", "infoHash", "pauseId"])],
     )?;
     if reply["status"].as_str().is_none_or(str::is_empty)
         || reply["dir"].as_str().is_none_or(str::is_empty)
@@ -84,6 +84,18 @@ pub fn status(gid: &str) -> io::Result<Value> {
         return Err(io::Error::other("任务状态或下载目录缺失"));
     }
     Ok(reply)
+}
+
+// 只能归档本次暂停。旧核心或历史库不可用时不能用 remove 代替。
+pub fn archive_paused(gid: &str, pause_id: &str) -> io::Result<()> {
+    let reply = call(
+        "aria2.archivePausedDownload",
+        &[json!(gid), json!(pause_id)],
+    )?;
+    if reply.as_str() != Some(gid) {
+        return Err(io::Error::other("归档响应与任务不符"));
+    }
+    Ok(())
 }
 #[test]
 fn rpc_contract() {

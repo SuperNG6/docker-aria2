@@ -23,6 +23,8 @@ Dockerfile 的全局构建参数 `S6_VERSION` 同时选择下载核心的 `build
 
 builder 从最新 release 下载 SuperNG6/aria2 静态 aria2c 和 AriaNg AllInOne，使用基础镜像自带的 BusyBox unzip 提取 `index.html`。核心从同一发布标签下载目标压缩包与 SHA256SUMS，校验通过后检查即时清理、Tracker 代理及增强重试选项。镜像保留 `/aria2/core.version` 和 `/aria2/build-info.json`，CI 核对可执行文件摘要及 CA 证书。最终镜像只额外安装通用依赖 `darkhttpd`。测试工具和 Rust 编译器不复制进运行镜像。
 
+暂停归档需要先发布配套核心和 AriaNg，再构建镜像。构建时核对核心 `--help=#all` 中的 `aria2.archivePausedDownload` 和 AllInOne 中的 `incompleteManualMove`，避免只更新 helper 而缺少归档能力或界面标识。
+
 **BT 小文件过滤的发布顺序**。三个项目的开发分支、接口和测试结果见 [联调交接记录](https://github.com/SuperNG6/aria2/blob/9a347b71ff403e948376b2f643dc34c8380fcd0b/doc/bt-file-filter-handoff.md)。先发布带有 `BitTorrent File Filter` 标识与 `--bt-min-file-size` 选项的 SuperNG6/aria2 Linux 静态包及校验文件，再发布支持该能力的 SuperNG6/AriaNg AllInOne。确认两个仓库的 `releases/latest` 均已指向相应版本，最后重新构建并验证 Docker 开发版。Dockerfile 检查核心 `--version` 的标识、`--help=#all` 的选项及 AllInOne 的 `index.html` 中的这两项。实际 RPC 能力由 `aria2.getVersion` 的 `enabledFeatures` 标识确认，`aria2.getGlobalOption` 用于读取默认阈值。构建不会读取本地其他仓库源码，现有镜像标签也不会随源码自动更新。
 
 `VARIANT=a2b` 额外安装 `iptables`、`iptables-legacy` 和 `ipset`。按 `TARGETARCH`、`TARGETVARIANT` 从 SuperNG6/aria2b 最新发布下载 Rust 静态程序 `aria2b-linux-{amd64,arm64,armv7}`，其他平台构建失败。用同一标签的 `SHA256SUMS` 校验程序、`LICENSE` 和 `licenses.tar.gz`，许可文件放在 `/usr/share/licenses/aria2b/`。核对 `aria2b --version` 后将版本写入 `/aria2/build-date`。`standard` 不下载这些文件并删除 aria2b 服务目录。`A2B_DEFAULT` 与变体配套，供运行时默认开关使用。仓库的 Compose 示例和 CI 为 a2b 提供 `NET_ADMIN`，并在可用时只读挂载 `/lib/modules`。
@@ -57,7 +59,7 @@ services.d  由 s6 监管 aria2c、webui、aria2b
 | `/config/logs/`、`/config/backup-torrent/` | 文件操作日志与磁力元数据种子备份。 |
 | `/downloads` | 原始任务；`completed`、`recycle` 为共享目录，`move-failed` 按需创建。 |
 
-`setting.conf` 的七个 key 为 `remove-task=rmaria`、`move-task=false`、`content-filter=false`、`delete-empty-dir=true`、`handle-torrent=backup-rename`、`remove-repeat-task=true`、`move-paused-task=false`。`config.rs` 中的 `OPTIONS` 按可选值顺序定义默认值，宿主测试核对其与模板一致。无效值保留在配置文件里供修正，事件告警只说明键名和实际值。后台快照只包含七项生效值。环境变量不初始化或覆盖这些选项。
+`setting.conf` 的七个 key 为 `remove-task=rmaria`、`move-task=false`、`content-filter=false`、`delete-empty-dir=true`、`handle-torrent=backup-rename`、`remove-repeat-task=true`、`move-paused-task=false`。`config.rs` 中的 `OPTIONS` 按可选值顺序定义默认值，宿主测试核对其与模板一致。无效值保留在配置文件里供修正，事件告警只说明键名和实际值。后台快照中的设置只包含七项生效值。环境变量不初始化或覆盖这些选项。
 
 `FA` 仅接受 `falloc`、`trunc`、`prealloc`、`none`，其他值回退 `falloc`。非空 `SECRET`、`CACHE`、`QUIET` 由 aria2c 命令行传入。`SECRET` 为空时，启动横幅、aria2b、事件 hook 和 Tracker RPC 均沿用 `aria2.conf` 的 `rpc-secret`，不改写旧密钥。
 
@@ -67,9 +69,9 @@ services.d  由 s6 监管 aria2c、webui、aria2b
 
 ## 5. 下载事件处理
 
-[main.rs](../src/main.rs) 根据入口文件名分发四类事件。[events.rs](../src/events.rs) 接收 GID、文件数、首个文件路径，跳过零文件或无路径的磁力元数据阶段。配置、RPC 或路径校验失败时不处理任务。后台子进程通过私有管道接收下载目录、infoHash 和配置快照，文件路径使用原始 OS 参数，快照不传令牌或完整 RPC 响应。入口恢复 SIGCHLD 的默认处置以获取真实的命令退出状态。
+[main.rs](../src/main.rs) 根据入口文件名分发四类事件。[events.rs](../src/events.rs) 接收 GID、文件数、首个文件路径，跳过零文件或无路径的磁力元数据阶段。配置、RPC 或路径校验失败时不处理任务。后台子进程通过私有管道接收下载目录、infoHash、暂停标识和配置快照，文件路径使用原始 OS 参数，快照不传令牌或完整 RPC 响应。入口恢复 SIGCHLD 的默认处置以获取真实的命令退出状态。
 
-[rpc.rs](../src/rpc.rs) 用 serde_json 生成请求，通过 curl 的 stdin 发送。先试本地 HTTP，失败再尝试允许自签证书的本地 HTTPS。连接超时 5 秒，单次请求最多 15 秒。tellStatus 只查询 dir、status、infoHash。非 BT 任务允许无哈希。
+[rpc.rs](../src/rpc.rs) 用 serde_json 生成请求，通过 curl 的 stdin 发送。先试本地 HTTP，失败再尝试允许自签证书的本地 HTTPS。连接超时 5 秒，单次请求最多 15 秒。tellStatus 只查询 dir、status、infoHash 和 pauseId。非 BT 任务允许无哈希。
 
 [task.rs](../src/task.rs) 按路径组件规范化。单文件 HTTP 和根目录单文件 BT 只操作首个文件，多文件和带子目录的 BT 取首层目录。拒绝下载根、越界路径及三个共享目录本身，任务目录和目标目录经过软链接时中止。此检查无法完全消除并发更换目录的风险。
 
@@ -77,8 +79,10 @@ services.d  由 s6 监管 aria2c、webui、aria2b
 | --- | --- |
 | start.sh | 仅目录任务参与去重。启用去重且发现对应已完成目录时，处理种子、删除重复源，等待三秒后调用 remove。RPC 移除失败单独告警。 |
 | completed.sh | 做种结束后先派发独立 worker，再由前台处理种子。禁用移动、移动值拼错、dmof 命中或已在目标内时，跳过过滤与移动，就地清理控制文件和本任务有效分片。 |
-| pause.sh | 开关开启时启动 worker，等待 30 秒后重读配置，按 GID 互斥并确认源、下载目录、infoHash 和暂停状态。确认后强制启用同一整理流程，无论移动结果如何，均按设置处理种子。 |
+| pause.sh | 开关开启时先比对核心派发的 `ARIA2_PAUSE_ID` 和首次 RPC 返回的 pauseId。worker 等待 30 秒并重读配置，再按 GID 加锁、检查源并复核暂停状态、pauseId、下载目录和 infoHash。强制启用同一整理流程，无论移动结果如何，均按设置处理种子。仅实际移入 completed 时调用 `aria2.archivePausedDownload(gid,pauseId)`，核心在同一次暂停且历史提交成功后移出队列。未提供 pauseId 时沿用只移动文件的行为，不调用 remove。 |
 | stop.sh | error 状态不处理。源已消失时处理残留控制文件。源存在时 rmaria 只清理控制文件，recycle 回收，delete 永久删除。拼错策略时按 rmaria 处理。源存在时三个策略都按 handle-torrent 处理种子。 |
+
+启动 aria2c 时，helper 将现有锁路径前缀 `/tmp/aria2-pause-` 作为内部环境变量 `ARIA2_PAUSE_LOCK_PREFIX` 传入。暂停整理持有排他锁至移动、清理和归档结束。Linux 核心通过非阻塞共享锁检查该 GID，整理中拒绝单项恢复和修改任务选项，全部恢复跳过忙碌项。锁文件即使还在，进程退出后也不再持锁。等待期间修改 `out`、`dir` 或 `index-out` 的值会让本轮暂停标识失效，避免旧路径文件以新名称归档。
 
 ### 5.1 过滤、移动与回收
 
@@ -135,6 +139,7 @@ services.d  由 s6 监管 aria2c、webui、aria2b
 | `crond` 由 `30-config` 直接启动，不是 s6 服务 | 保持现状。 |
 | 显式传入空值 `-e PORT=` 会让 hook 的 RPC 地址失效 | 不处理；Dockerfile 已提供默认值。 |
 | 跨盘 `mv` 进行中容器停止，会留下半份拷贝且不重试 | 接受的 `mv` 局限。 |
+| 历史已提交、会话尚未保存时被强制终止，重启后同一 GID 可能同时出现在下载历史和暂停列表 | 历史库和会话文件独立保存。模板每秒保存一次会话，正常关闭会保存。已移动文件不受影响，不为此引入跨存储事务。 |
 | 回收站移动因目标不可写等原因真正失败时转永久删除 | 接受的退路，由 `recycle-failure` 场景固定。重名不属于失败，见 §5。 |
 | 完成后移动用 `mv -f`，同名文件会被覆盖；过滤只在移动流程中执行；`remove-repeat-task=true` 遇历史同名目录可能误判；`move-paused-task=true` 可能破坏原路径续传 | 已在 PRD §4 和模块设计中说明，均可用开关规避。 |
 | 经 RPC 上传的种子以 `<sha1>.torrent` 留在下载目录，不被种子策略处理 | aria2 以整个种子文件的 SHA-1 命名，无法由 infoHash 推算；`setting.conf` 注释已说明。 |

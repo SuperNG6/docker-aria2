@@ -144,7 +144,7 @@ repeat_task() {
     assert '保留原配置便于修正' grep -Fxq remove-repeat-task=flase /config/setting.conf
 }
 pause_task() {
-    local mode=$1 gid hash dir=/downloads/fixture-task.aria2.parts
+    local mode=$1 gid hash history dir=/downloads/fixture-task.aria2.parts
     setting move-paused-task true
     gid=$(add_torrent multi) || die '暂停任务添加失败'
     wait_status "${gid}" active
@@ -156,6 +156,13 @@ pause_task() {
     cp /downloads/fixture-task/keep.mp4 /tmp/paused-keep
     cp /downloads/fixture-task/remove.txt /tmp/paused-remove
     case "${mode}" in
+        pause-fallback)
+            chmod a-w /downloads/completed
+            eventually 50 '暂停后回退' test -f /downloads/move-failed/fixture-task/keep.mp4
+            eventually 15 '暂停整理退出' hook_idle
+            same_file /tmp/paused-keep /downloads/move-failed/fixture-task/keep.mp4
+            same_file /tmp/paused-remove /downloads/move-failed/fixture-task/remove.txt
+            absent /downloads/fixture-task ;;
         pause-failure)
             # 移动失败不撤销过滤，确认暂停后仍清理控制文件、有效分片并处理种子。
             hash=$(torrent_hash multi) || die '读取暂停任务哈希失败'
@@ -196,7 +203,7 @@ pause_task() {
             absent /downloads/fixture-task.aria2
             absent "$dir/$hash.2"
             equal KEEP "$(cat "$dir/other")" '暂停整理不触碰其他分片'
-            wait_status "$gid" paused
+            assert '暂停整理成功后移出下载队列' not_queued "$gid"
             if grep -q ERROR /config/logs/move.log; then die "重复的暂停 hook 不应记录移动失败: $(cat /config/logs/move.log)"; fi ;;
         pause-disable|pause-resume)
             if [ "${mode}" = pause-disable ]; then
@@ -210,6 +217,21 @@ pause_task() {
             same_file /tmp/paused-keep /downloads/fixture-task/keep.mp4
             same_file /tmp/paused-remove /downloads/fixture-task/remove.txt ;;
     esac
+    history=$(rpc aria2.getDownloadHistory '[{}]') || die '下载历史不可用'
+    if [ "$mode" = pause-move ]; then
+        assert '只归档一次，按已完成显示并保留真实进度' jq -e --arg gid "$gid" '
+            [.result.items[] | select(.gid == $gid)] |
+            length == 1 and .[0].status == "completed" and
+            .[0].completionReason == "movedAfterPause" and
+            .[0].incompleteManualMove == "true" and .[0].completedBytes == "0"
+        ' <<< "$history"
+    else
+        assert '未移入 completed 不记历史' jq -e --arg gid "$gid" \
+            'all(.result.items[]; .gid != $gid)' <<< "$history"
+        if [ "$mode" != pause-resume ]; then
+            assert '任务保留在暂停列表' status_is "$gid" paused
+        fi
+    fi
 }
 pause_files_preserved() {
     [ -f /downloads/fixture-task/keep.mp4 ] && [ -f /downloads/fixture-task/remove.txt ] \
