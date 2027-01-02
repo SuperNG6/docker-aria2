@@ -1,0 +1,210 @@
+name: Paused move history - isolated Docker QA
+
+on:
+  push:
+    branches: [qa/paused-move-history]
+
+permissions:
+  contents: read
+
+env:
+  DOCKER_SHA: 6da74ad6ea02aaa4184aad3ba64a8c6cf1b9fce1
+  QA_CORE_COMMIT: 72a29548bb88f8bc4cce4a51bdc2492fb1226a64
+  QA_UI_COMMIT: a8775585dc0b1dc57eaa001584e925704929de5b
+  QA_TAG: v0.0.0-qa-paused-move
+
+jobs:
+  integration:
+    if: github.repository == 'SuperNG6/docker-aria2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.DOCKER_SHA }}
+          persist-credentials: false
+      - name: Isolate Docker PR sources
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$DOCKER_SHA"
+          mkdir -p "$RUNNER_TEMP/docker-candidate" evidence
+          git archive HEAD | tar xf - -C "$RUNNER_TEMP/docker-candidate"
+      - uses: actions/checkout@v7
+        with:
+          repository: SuperNG6/aria2
+          ref: ${{ env.QA_CORE_COMMIT }}
+          path: qa-core
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: SuperNG6/AriaNg
+          ref: ${{ env.QA_UI_COMMIT }}
+          path: qa-ui
+          persist-credentials: false
+      - name: Verify PR heads
+        run: |
+          set -euo pipefail
+          test "$(git -C qa-core rev-parse HEAD)" = "$QA_CORE_COMMIT"
+          test "$(git -C qa-ui rev-parse HEAD)" = "$QA_UI_COMMIT"
+          printf 'aria2 %s\nAriaNg %s\ndocker-aria2 %s\n' "$QA_CORE_COMMIT" "$QA_UI_COMMIT" "$DOCKER_SHA" | tee evidence/commits.txt
+          cat evidence/commits.txt >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Core existing Linux release toolchain (local-only preparation)
+        id: core-batch
+        working-directory: qa-core
+        shell: bash
+        run: bash .github/linux/batch.sh >> "$GITHUB_OUTPUT"
+
+      - name: Build pinned static core and run smoke tests
+        working-directory: qa-core
+        shell: bash
+        env:
+          TARGET: linux-amd64
+          DEBIAN_IMAGE: ${{ steps.core-batch.outputs.image }}
+          DEBIAN_SNAPSHOT: ${{ steps.core-batch.outputs.snapshot }}
+        run: |
+          set -euo pipefail
+          printf 'debian_image=%s\nsnapshot=%s\n' "$DEBIAN_IMAGE" "$DEBIAN_SNAPSHOT" | tee "$GITHUB_WORKSPACE/evidence/toolchain.txt"
+          GITHUB_SHA="$QA_CORE_COMMIT" bash .github/linux/run.sh 2>&1 | tee "$GITHUB_WORKSPACE/evidence/core-release-build.log"
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: qa-ui/package-lock.json
+
+      - name: Build and test pinned AllInOne
+        working-directory: qa-ui
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci
+          npm test 2>&1 | tee "$GITHUB_WORKSPACE/evidence/ui-unit.log"
+          npm run test:i18n-release 2>&1 | tee "$GITHUB_WORKSPACE/evidence/ui-i18n.log"
+          npx gulp clean build-bundle 2>&1 | tee "$GITHUB_WORKSPACE/evidence/ui-bundle.log"
+          test -s dist/index.html
+
+      - name: Lock actual generated release-shaped archives and extracted identities
+        shell: bash
+        run: |
+          set -euo pipefail
+          assets="$RUNNER_TEMP/docker-candidate/qa-assets"
+          mkdir -p "$assets" "$RUNNER_TEMP/core-binary"
+          archive=aria2-linux-amd64.tar.gz
+          ui="AriaNg-$QA_TAG-AllInOne.zip"
+          cp "qa-core/dist/$archive" "$assets/"
+          (cd qa-ui/dist && zip -qr "$assets/$ui" .)
+          (cd "$assets" && sha256sum "$archive" > SHA256SUMS)
+          tar -xzf "$assets/$archive" -C "$RUNNER_TEMP/core-binary" ./aria2c ./build-info.json
+          core_binary="$RUNNER_TEMP/core-binary/aria2c"
+          test -x "$core_binary"
+          jq -e --arg target linux-amd64 --arg commit "$QA_CORE_COMMIT" \
+            '.target == $target and .commit == $commit' "$RUNNER_TEMP/core-binary/build-info.json" >/dev/null
+          core_hash=$(sha256sum "$core_binary" | cut -d ' ' -f1)
+          test "$(jq -er '.aria2c_sha256' "$RUNNER_TEMP/core-binary/build-info.json")" = "$core_hash"
+          ui_html_hash=$(unzip -p "$assets/$ui" index.html | sha256sum | cut -d ' ' -f1)
+          cp "$RUNNER_TEMP/core-binary/build-info.json" evidence/core-build-info.json
+          cp "$assets/SHA256SUMS" evidence/SHA256SUMS
+          "$core_binary" --no-conf --version | tee evidence/core-version.txt
+          "$core_binary" --no-conf --help=#all > evidence/core-options.txt
+          grep -F -- '--download-history-db=' evidence/core-options.txt
+          jq -n --arg tag "$QA_TAG" --arg cc "$QA_CORE_COMMIT" --arg uc "$QA_UI_COMMIT" \
+            --arg archive "$archive" --arg ca "$(sha256sum "$assets/$archive" | cut -d ' ' -f1)" \
+            --arg sums "$(sha256sum "$assets/SHA256SUMS" | cut -d ' ' -f1)" \
+            --arg ui "$ui" --arg ua "$(sha256sum "$assets/$ui" | cut -d ' ' -f1)" \
+            --arg ch "$core_hash" --arg uh "$ui_html_hash" \
+            '{core:{tag:$tag,commit:$cc,assets:{($archive):$ca,SHA256SUMS:$sums},aria2c_sha256:$ch},ui:{tag:$tag,commit:$uc,assets:{($ui):$ua},html_sha256:$uh}}' \
+            | tee evidence/qa-release-lock.json
+          printf 'QA_CORE_BINARY=%s\nQA_EXPECT_CORE_HASH=%s\nQA_EXPECT_UI_HASH=%s\n' \
+            "$core_binary" "$core_hash" "$ui_html_hash" >> "$GITHUB_ENV"
+
+      - name: Replace only GitHub Release transport in archived production Dockerfile
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' | tee evidence/dockerfile-qa-only.diff
+          import difflib
+          import os
+          from pathlib import Path
+
+          path = Path(os.environ["RUNNER_TEMP"]) / "docker-candidate" / "Dockerfile"
+          original = path.read_text()
+          text = original
+          tag = os.environ["QA_TAG"]
+          assert tag.startswith("v") and all(c.isascii() and (c.isalnum() or c in "._-") for c in tag)
+          slash = chr(92)
+          def once(old, new):
+              global text
+              if text.count(old) != 1:
+                  raise SystemExit(f"QA transport adapter lost exact target: {old!r}")
+              text = text.replace(old, new, 1)
+
+          once('RUN case "$(uname -m)" in ' + slash,
+               'RUN --mount=type=bind,source=qa-assets,target=/qa-assets,ro case "$(uname -m)" in ' + slash)
+          once("URL=$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/SuperNG6/aria2/releases/latest)",
+               "URL=qa-assets/" + tag)
+          once('curl -fsSL -o "$FILE" "$BASE/$FILE"', 'cp "/qa-assets/$FILE" "$FILE"')
+          once('curl -fsSL -o SHA256SUMS "$BASE/SHA256SUMS"', 'cp /qa-assets/SHA256SUMS SHA256SUMS')
+          once("RUN LATEST_URL=$(curl -fsSL -o /dev/null -w '%{url_effective}' " + slash + "\n"
+               "             https://github.com/SuperNG6/AriaNg/releases/latest)",
+               "RUN --mount=type=bind,source=qa-assets,target=/qa-assets,ro LATEST_URL=qa-assets/" + tag)
+          once("curl -fsSL -o /tmp/ariang.zip " + slash + "\n"
+               '       "https://github.com/SuperNG6/AriaNg/releases/download/${VER}/AriaNg-${VER}-AllInOne.zip"',
+               'cp "/qa-assets/AriaNg-${VER}-AllInOne.zip" /tmp/ariang.zip')
+          for guard in ("sha256sum -c core.sha256", "--bt-min-file-size=", "--download-history-db=",
+                        "--bt-remove-unselected-file-immediately", "--bt-tracker-proxy=", "--retry-on-unknown",
+                        "getDownloadHistory", "busybox unzip -p", "aria2.archivePausedDownload", "incompleteManualMove"):
+              assert original.count(guard) and text.count(guard) == original.count(guard), guard
+          path.write_text(text)
+          print("".join(difflib.unified_diff(original.splitlines(keepends=True),
+                    text.splitlines(keepends=True), fromfile="production/Dockerfile", tofile="qa/Dockerfile")), end="")
+          PY
+
+      - name: Build local production-equivalent standard image (amd64, s6v3)
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build --platform linux/amd64 \
+            --build-arg S6_VERSION=s6v3 --build-arg VARIANT=standard --build-arg A2B_DEFAULT=false \
+            --tag aria2:qa "$RUNNER_TEMP/docker-candidate" 2>&1 | tee evidence/docker-build.log
+          test "$(docker image inspect --format '{{.Architecture}}' aria2:qa)" = amd64
+
+      - name: Check actual image bytes are the QA candidate assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --entrypoint sha256sum aria2:qa /usr/local/bin/aria2c /www/index.html | tee evidence/image-sha256.txt
+          grep -Fx "$QA_EXPECT_CORE_HASH  /usr/local/bin/aria2c" evidence/image-sha256.txt
+          grep -Fx "$QA_EXPECT_UI_HASH  /www/index.html" evidence/image-sha256.txt
+          docker run --rm --network none --entrypoint cat aria2:qa /aria2/build-info.json | tee evidence/image-core-build-info.json
+          cmp evidence/core-build-info.json evidence/image-core-build-info.json
+
+      - name: Run pause scenarios with real s6 workers and disposable anonymous volumes
+        id: containers
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/docker-candidate"
+          export TEST_ARTIFACTS="$RUNNER_TEMP/test-diagnostics"
+          export TEST_JQ="$RUNNER_TEMP/jq-linux-amd64"
+          curl -fsSL --retry 3 https://github.com/jqlang/jq/releases/download/jq-1.8.1/jq-linux-amd64 -o "$TEST_JQ"
+          # tests/run.sh verifies jq against the repository's pinned checksum.
+          printf '%s\n' pause-move pause-failure pause-fallback pause-disable pause-resume cross-device |
+            xargs -P 3 -n 1 bash tests/run.sh aria2:qa standard 2>&1 | tee "$GITHUB_WORKSPACE/evidence/pause-cases.log"
+          grep -E '^PASS ' "$GITHUB_WORKSPACE/evidence/pause-cases.log" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check real JSON-RPC, SQLite history, session and pause locks
+        if: always() && steps.containers.outcome != 'skipped'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ARIA2C="$QA_CORE_BINARY" python3 -B qa-core/test/download_history_test.py 2>&1 | tee evidence/history-rpc.log
+
+      - name: Retain temporary QA evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: paused-move-history-amd64-s6v3
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 7
